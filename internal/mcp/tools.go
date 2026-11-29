@@ -46,9 +46,10 @@ const Instructions = "rdns-lookup queries the free DNS index at ip.thc.org for t
 // remembering. Only the top level is touched; a nested object that deliberately
 // accepts free-form keys keeps whatever it declares.
 //
-// The schema binds validating clients only; decodeArgs below is what refuses
-// an unknown argument that reaches this server anyway. ADR-021 §4 requires
-// both halves, and this one is the declaration.
+// The schema binds validating clients only; mcptool, which decodes every call
+// against it, is what refuses an unknown argument that reaches this server
+// anyway (ADR-0002). ADR-021 §4 requires both halves, and this one is the
+// declaration.
 func closeSchemas(defs []map[string]any) []map[string]any {
 	for _, def := range defs {
 		if schema, ok := def["inputSchema"].(map[string]any); ok {
@@ -216,36 +217,13 @@ type cnamesArgs struct {
 }
 
 // lookup runs one lookup tool. target is the value of the argument named
-// field. The engine's argument checks are run here first, in its order, so
-// that each refusal names the argument it is about; a refusal from the
-// upstream index names the target.
+// field. The engine checks the arguments and says which one it refused
+// (engine.ArgError), so each refusal names its argument with the engine's own
+// message; a refusal from the upstream index names the target.
 func (s *server) lookup(kind thc.Kind, target, field string, common commonArgs, tlds []string, apexDomain string) (any, error) {
 	if strings.TrimSpace(target) == "" {
 		return nil, argErr(field, "provide '"+field+"'")
 	}
-	if kind == thc.KindRDNS {
-		addr, err := query.ClassifyAddress(target)
-		if err != nil {
-			return nil, argErr(field, err.Error())
-		}
-		normTLDs := query.NormalizeTLDs(tlds)
-		apex := strings.ToLower(strings.TrimSpace(apexDomain))
-		if addr.Block && (len(normTLDs) > 0 || apex != "") {
-			name := "tld"
-			if len(normTLDs) == 0 {
-				name = "apex_domain"
-			}
-			return nil, argErr(name, fmt.Sprintf("%v: upstream ignores --tld/--apex for block queries; query a single address, or filter the output", query.ErrInvalid))
-		}
-		if apex != "" {
-			if _, derr := query.ClassifyDomain(apex); derr != nil {
-				return nil, argErr("apex_domain", fmt.Sprintf("%v: --apex %q is not a valid domain", query.ErrInvalid, apex))
-			}
-		}
-	} else if _, err := query.ClassifyDomain(target); err != nil {
-		return nil, argErr(field, err.Error())
-	}
-
 	opts := engine.Options{
 		Limit:      common.Limit,
 		All:        common.All,
@@ -255,8 +233,9 @@ func (s *server) lookup(kind thc.Kind, target, field string, common commonArgs, 
 	}
 
 	var (
-		res *engine.Result
-		err error
+		res     *engine.Result
+		err     error
+		refused *engine.ArgError
 	)
 	switch kind {
 	case thc.KindSubdomains:
@@ -271,6 +250,15 @@ func (s *server) lookup(kind thc.Kind, target, field string, common commonArgs, 
 	case errors.Is(err, engine.ErrNoRecords):
 		// Nothing indexed is a real answer, not a failure: return the
 		// populated result so the caller sees the provenance and the zero.
+	case errors.As(err, &refused):
+		name := field
+		switch refused.Arg {
+		case "tld":
+			name = "tld"
+		case "apex":
+			name = "apex_domain"
+		}
+		return nil, argErr(name, err.Error())
 	case errors.Is(err, query.ErrInvalid), thc.IsInvalidTarget(err):
 		return nil, argErr(field, err.Error())
 	case errors.Is(err, thc.ErrRateLimited):

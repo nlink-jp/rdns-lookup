@@ -2,13 +2,14 @@ package mcp
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/nlink-jp/rdns-lookup/internal/cache"
 	"github.com/nlink-jp/mcptool"
 
+	"github.com/nlink-jp/rdns-lookup/internal/cache"
 	"github.com/nlink-jp/rdns-lookup/internal/config"
 	"github.com/nlink-jp/rdns-lookup/internal/engine"
 	"github.com/nlink-jp/rdns-lookup/internal/thc"
@@ -173,43 +174,71 @@ func TestLookupSubdomainsAndCNAMEs(t *testing.T) {
 	}
 }
 
-
 func TestInvalidTargetIsStructuredError(t *testing.T) {
 	e, cfg := newServer(t, fakeFetcher{})
 	cl := open(t, e, cfg)
-	te := toolErr(t, cl, "lookup_rdns", `{"ip_address":"142.251.43.0/25"}`)
-	if te.Code != mcptool.CodeInvalidArguments || te.Details["argument"] != "ip_address" || !strings.Contains(te.Message, "octet-boundary") {
-		t.Errorf("a /25 block: %+v; want invalid_arguments naming ip_address, explaining the limit", te)
-	}
-	// A blank or malformed target names the argument it is about, with
-	// today's message.
-	for _, c := range []struct{ tool, args, field, message string }{
-		{"lookup_rdns", `{"ip_address":"  "}`, "ip_address", "provide 'ip_address'"},
-		{"lookup_subdomains", `{"domain":""}`, "domain", "provide 'domain'"},
-		{"lookup_cnames", `{"target_domain":"1.2.3.4"}`, "target_domain", `invalid input: "1.2.3.4" is an IP address; use the rdns command for addresses`},
+	// A blank target names the argument with the handler's own message.
+	for _, c := range []struct{ tool, args, field string }{
+		{"lookup_rdns", `{"ip_address":"  "}`, "ip_address"},
+		{"lookup_subdomains", `{"domain":""}`, "domain"},
+		{"lookup_cnames", `{"target_domain":" "}`, "target_domain"},
 	} {
 		te := toolErr(t, cl, c.tool, c.args)
-		if te.Code != mcptool.CodeInvalidArguments || te.Details["argument"] != c.field || te.Message != c.message {
+		if te.Code != mcptool.CodeInvalidArguments || te.Details["argument"] != c.field || te.Message != "provide '"+c.field+"'" {
 			t.Errorf("%s %s: %+v", c.tool, c.args, te)
 		}
 	}
 }
 
-// Upstream ignores filters on a block, so the tool must refuse the
-// combination, naming the filter given; a malformed apex names apex_domain.
-func TestFilterWithBlockIsError(t *testing.T) {
+// Every argument the engine refuses is named, with the engine's own message
+// whole — the CLI's — so the two surfaces cannot drift apart. Upstream
+// ignores filters on a block, so the combination is refused, naming the
+// filter given; a malformed apex names apex_domain.
+func TestArgumentRefusalsAreTheEngines(t *testing.T) {
 	e, cfg := newServer(t, fakeFetcher{page: pageWith("a.example.com")})
 	cl := open(t, e, cfg)
-	const blockMsg = "invalid input: upstream ignores --tld/--apex for block queries; query a single address, or filter the output"
-	for _, c := range []struct{ args, field, message string }{
-		{`{"ip_address":"1.1.1.0/24","tld":["com"]}`, "tld", blockMsg},
-		{`{"ip_address":"1.1.1.0/24","apex_domain":"example.com"}`, "apex_domain", blockMsg},
-		{`{"ip_address":"1.1.1.1","apex_domain":"not a domain"}`, "apex_domain", `invalid input: --apex "not a domain" is not a valid domain`},
+	for _, c := range []struct {
+		tool, args, field string
+		engine            func() error
+	}{
+		{"lookup_rdns", `{"ip_address":"142.251.43.0/25"}`, "ip_address",
+			func() error { _, err := e.LookupRDNS("142.251.43.0/25", engine.Options{}); return err }},
+		{"lookup_rdns", `{"ip_address":"1.1.1.0/24","tld":["com"]}`, "tld",
+			func() error { _, err := e.LookupRDNS("1.1.1.0/24", engine.Options{TLDs: []string{"com"}}); return err }},
+		{"lookup_rdns", `{"ip_address":"1.1.1.0/24","apex_domain":"example.com"}`, "apex_domain",
+			func() error {
+				_, err := e.LookupRDNS("1.1.1.0/24", engine.Options{ApexDomain: "example.com"})
+				return err
+			}},
+		{"lookup_rdns", `{"ip_address":"1.1.1.1","apex_domain":"not a domain"}`, "apex_domain",
+			func() error {
+				_, err := e.LookupRDNS("1.1.1.1", engine.Options{ApexDomain: "not a domain"})
+				return err
+			}},
+		{"lookup_subdomains", `{"domain":"1.2.3.4"}`, "domain",
+			func() error { _, err := e.LookupSubdomains("1.2.3.4", engine.Options{}); return err }},
+		{"lookup_cnames", `{"target_domain":"1.2.3.4"}`, "target_domain",
+			func() error { _, err := e.LookupCNAMEs("1.2.3.4", engine.Options{}); return err }},
 	} {
-		te := toolErr(t, cl, "lookup_rdns", c.args)
-		if te.Code != mcptool.CodeInvalidArguments || te.Details["argument"] != c.field || te.Message != c.message {
-			t.Errorf("%s: %+v", c.args, te)
+		want := c.engine()
+		if want == nil {
+			t.Fatalf("the engine accepted %s", c.args)
 		}
+		te := toolErr(t, cl, c.tool, c.args)
+		if te.Code != mcptool.CodeInvalidArguments || te.Details["argument"] != c.field || te.Message != want.Error() {
+			t.Errorf("%s %s: %+v, want invalid_arguments naming %s: %q", c.tool, c.args, te, c.field, want)
+		}
+	}
+}
+
+// Upstream's own refusal of the target (HTTP 406) names the target, with the
+// client's message whole.
+func TestUpstreamRefusalNamesTheTarget(t *testing.T) {
+	refusal := fmt.Errorf("%w: invalid ip", thc.ErrInvalidTarget)
+	e, cfg := newServer(t, fakeFetcher{err: refusal})
+	te := toolErr(t, open(t, e, cfg), "lookup_rdns", `{"ip_address":"1.1.1.1"}`)
+	if te.Code != mcptool.CodeInvalidArguments || te.Details["argument"] != "ip_address" || te.Message != refusal.Error() {
+		t.Errorf("an upstream refusal: %+v", te)
 	}
 }
 
@@ -328,4 +357,3 @@ func TestCacheStatus(t *testing.T) {
 		t.Errorf("source = %v", res["source"])
 	}
 }
-

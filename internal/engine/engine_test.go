@@ -660,3 +660,40 @@ func TestWantLimitPrecedence(t *testing.T) {
 		}
 	}
 }
+
+// Every argument refusal says which argument it is about, keeps the check's
+// own message and still reads as query.ErrInvalid, and nothing is fetched.
+func TestEveryArgumentRefusalSaysWhichArgument(t *testing.T) {
+	for _, c := range []struct {
+		kind, target string
+		opts         Options
+		arg          string
+	}{
+		{"rdns", "not-an-ip", Options{}, "target"},
+		{"rdns", "1.1.1.0/25", Options{}, "target"},
+		{"rdns", "1.1.1.0/24", Options{TLDs: []string{"com"}}, "tld"},
+		{"rdns", "1.1.1.0/24", Options{ApexDomain: "example.com"}, "apex"},
+		{"rdns", "1.1.1.0/24", Options{TLDs: []string{"com"}, ApexDomain: "example.com"}, "tld"},
+		{"rdns", "1.1.1.1", Options{ApexDomain: "not a domain"}, "apex"},
+		{"subdomains", "1.2.3.4", Options{}, "target"},
+		{"cnames", "bad_domain", Options{}, "target"},
+	} {
+		e, f := newEngine(t, nil)
+		var err error
+		switch c.kind {
+		case "subdomains":
+			_, err = e.LookupSubdomains(c.target, c.opts)
+		case "cnames":
+			_, err = e.LookupCNAMEs(c.target, c.opts)
+		default:
+			_, err = e.LookupRDNS(c.target, c.opts)
+		}
+		var ae *ArgError
+		if !errors.As(err, &ae) || ae.Arg != c.arg || !errors.Is(err, query.ErrInvalid) || err.Error() != ae.Err.Error() {
+			t.Errorf("%s %q %+v: %v (%#v), want an ArgError about %s", c.kind, c.target, c.opts, err, ae, c.arg)
+		}
+		if len(f.requests) != 0 {
+			t.Errorf("%s %q: %d fetches before the refusal", c.kind, c.target, len(f.requests))
+		}
+	}
+}

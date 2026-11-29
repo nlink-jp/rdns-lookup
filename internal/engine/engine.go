@@ -22,6 +22,18 @@ import (
 // error path.
 var ErrNoRecords = errors.New("no records indexed")
 
+// ArgError is a lookup refusing one of its arguments before anything is
+// sent. Arg says which: "target", "tld" or "apex". The message is the
+// check's own, and the error unwraps to it (query.ErrInvalid), so a caller
+// that names arguments — the MCP tools — need not run the checks again.
+type ArgError struct {
+	Arg string
+	Err error
+}
+
+func (e *ArgError) Error() string { return e.Err.Error() }
+func (e *ArgError) Unwrap() error { return e.Err }
+
 // Fetcher is the upstream seam, mocked in tests.
 type Fetcher interface {
 	Fetch(thc.Request) (*thc.Page, error)
@@ -105,7 +117,7 @@ type Result struct {
 func (e *Engine) LookupRDNS(target string, opts Options) (*Result, error) {
 	addr, err := query.ClassifyAddress(target)
 	if err != nil {
-		return nil, err
+		return nil, &ArgError{"target", err}
 	}
 	tlds := query.NormalizeTLDs(opts.TLDs)
 	apex := strings.ToLower(strings.TrimSpace(opts.ApexDomain))
@@ -113,13 +125,17 @@ func (e *Engine) LookupRDNS(target string, opts Options) (*Result, error) {
 		// Upstream accepts these for a block and then ignores them, returning
 		// the unfiltered set. Failing here is the only way the caller learns
 		// their filter did nothing.
-		return nil, fmt.Errorf(
+		arg := "tld"
+		if len(tlds) == 0 {
+			arg = "apex"
+		}
+		return nil, &ArgError{arg, fmt.Errorf(
 			"%w: upstream ignores --tld/--apex for block queries; query a single address, or filter the output",
-			query.ErrInvalid)
+			query.ErrInvalid)}
 	}
 	if apex != "" {
 		if _, derr := query.ClassifyDomain(apex); derr != nil {
-			return nil, fmt.Errorf("%w: --apex %q is not a valid domain", query.ErrInvalid, apex)
+			return nil, &ArgError{"apex", fmt.Errorf("%w: --apex %q is not a valid domain", query.ErrInvalid, apex)}
 		}
 	}
 	return e.run(thc.KindRDNS, addr.Value, addr.Block, tlds, apex, opts)
@@ -129,7 +145,7 @@ func (e *Engine) LookupRDNS(target string, opts Options) (*Result, error) {
 func (e *Engine) LookupSubdomains(target string, opts Options) (*Result, error) {
 	d, err := query.ClassifyDomain(target)
 	if err != nil {
-		return nil, err
+		return nil, &ArgError{"target", err}
 	}
 	return e.run(thc.KindSubdomains, d.Value, false, nil, "", opts)
 }
@@ -138,7 +154,7 @@ func (e *Engine) LookupSubdomains(target string, opts Options) (*Result, error) 
 func (e *Engine) LookupCNAMEs(target string, opts Options) (*Result, error) {
 	d, err := query.ClassifyDomain(target)
 	if err != nil {
-		return nil, err
+		return nil, &ArgError{"target", err}
 	}
 	return e.run(thc.KindCNAMEs, d.Value, false, nil, "", opts)
 }
