@@ -49,7 +49,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   hold, so `tld: ["com-org"]` and `tld: ["com", "org"]` (or a `_` moved
   between `tld` and `apex_domain`) read each other's answer. The list is now
   joined with `,`, and a key whose parts hold `_` is hashed from its parts.
-  Entries already cached under a key without `_` are still found.
+  Entries cached for a lookup with one TLD or none keep their names and are
+  still found; entries for several TLDs, and any whose key was already
+  hashed, are fetched again (and are still counted and cleared).
 - **A negative `limit` is refused**, naming `limit` (CLI `--limit`: exit 2).
   It used to mean the default of 100 without a word. `0` still means the
   default.
