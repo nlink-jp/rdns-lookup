@@ -760,14 +760,14 @@ func TestImpossibleFiltersAndANegativeLimitAreRefused(t *testing.T) {
 // canonical form a domain target gets; two filter sets never share a cache
 // entry.
 func TestFiltersAreSentCanonicalAndCachedApart(t *testing.T) {
-	e, f := newEngine(t, nil)
+	e, _ := newEngine(t, nil)
 	_, err := e.LookupRDNS("1.1.1.1", Options{TLDs: []string{"xn--ф"}})
 	var ae *ArgError
 	if !errors.As(err, &ae) || ae.Arg != "tld" || !strings.HasPrefix(err.Error(), `invalid input: tld "xn--ф" is not a top-level domain (`) {
 		t.Errorf("a tld the encoder refuses: %v", err)
 	}
 	for in, sent := range map[string]string{"пример.рф": "xn--e1afmkfd.xn--p1ai", "Example.COM.": "example.com"} {
-		e, f = newEngine(t, nil)
+		e, f := newEngine(t, nil)
 		if _, err := e.LookupRDNS("1.1.1.1", Options{ApexDomain: in}); err != nil && !errors.Is(err, ErrNoRecords) {
 			t.Fatalf("apex %q: %v", in, err)
 		}
@@ -775,7 +775,7 @@ func TestFiltersAreSentCanonicalAndCachedApart(t *testing.T) {
 			t.Errorf("apex %q: sent %+v, want %s", in, f.requests, sent)
 		}
 	}
-	e, f = newEngine(t, nil)
+	e, f := newEngine(t, nil)
 	for _, o := range []Options{{TLDs: []string{"com-org"}}, {TLDs: []string{"com", "org"}}, {TLDs: []string{"co", "m"}}, {TLDs: []string{"com"}}} {
 		if _, err := e.LookupRDNS("1.1.1.1", o); err != nil && !errors.Is(err, ErrNoRecords) {
 			t.Fatal(err)
