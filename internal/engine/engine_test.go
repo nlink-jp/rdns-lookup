@@ -776,12 +776,12 @@ func TestFiltersAreSentCanonicalAndCachedApart(t *testing.T) {
 		}
 	}
 	e, f = newEngine(t, nil)
-	for _, o := range []Options{{TLDs: []string{"com-org"}}, {TLDs: []string{"com", "org"}}} {
+	for _, o := range []Options{{TLDs: []string{"com-org"}}, {TLDs: []string{"com", "org"}}, {TLDs: []string{"co", "m"}}, {TLDs: []string{"com"}}} {
 		if _, err := e.LookupRDNS("1.1.1.1", o); err != nil && !errors.Is(err, ErrNoRecords) {
 			t.Fatal(err)
 		}
 	}
-	if len(f.requests) != 2 {
-		t.Errorf("tld [com-org] and [com org] made %d requests; the second was answered from the first's cache", len(f.requests))
+	if len(f.requests) != 4 {
+		t.Errorf("four different tld lists made %d requests; one was answered from another's cache", len(f.requests))
 	}
 }
