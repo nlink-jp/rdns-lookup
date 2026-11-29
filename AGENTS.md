@@ -42,7 +42,7 @@ internal/cache/              Fixed-TTL JSON-file cache, atomic writes
 internal/config/             Sectioned-TOML subset + RDNS_LOOKUP_* env
 internal/engine/             Shared core: route selection, cache, dedup, truncation, pacing
 internal/app/                CLI shell: subcommand dispatch, flags, text/JSON rendering
-internal/mcp/                MCP tools on nlink-jp/mcp's server.ToolServer (both eras; ADR-0001) + embedded usage.md
+internal/mcp/                MCP tools on nlink-jp/mcptool (protocol: nlink-jp/mcp, both eras; ADR-0001, ADR-0002) + embedded usage.md; codes.go holds the error codes
 ```
 
 ## Key design decisions
@@ -56,19 +56,21 @@ internal/mcp/                MCP tools on nlink-jp/mcp's server.ToolServer (both
 - **Single-source dependence is accepted, not abstracted.** No other provider publishes a comparable free dataset, so there is nothing to swap in; a provider abstraction would be dead weight. The dependence is stated in both READMEs and `usage.md` instead. Same trade-off as `urlscan-lookup` with urlscan.io.
 - **The engine is the only clock reader** (`Engine.Now`) and `Engine.Sleep` is injected, which is what makes caching and rate-limit pacing deterministic in tests.
 - **Fixed-TTL cache, not per-entry expiry.** Unlike `doh-lookup`, which honors each record's own DNS TTL, this upstream carries no freshness of its own, so the store records `fetched_at_unix` and the TTL is applied at read time — changing `ttl_hours` in config takes effect on entries already on disk.
-- **Every tool schema is closed and the decoder enforces it.** `closeSchemas` sets `additionalProperties: false` on every tool's top-level schema as one pass over the finished list (organization ADR-021 §10), so a tool added later cannot forget it, and `TestEveryToolSchemaIsClosed` reads the schemas back off `tools/list`. The server half is `decodeArgs` (`json.Decoder.DisallowUnknownFields`), which every handler decodes through, including the argument-less ones. **A call carrying an argument a tool does not declare now fails, naming the field, instead of being silently ignored** — the deliberate behaviour change ADR-021 §4 requires, made because the schema binds validating clients only and a caller speaking JSON-RPC directly validates nothing. A misspelled `limit` used to fall back to the default while the result read as the bounded set asked for, and `limit` is this server's only bound on a response. `TestUnknownArgumentIsRefusedByName` replaced `TestUnknownArgumentIsAcceptedByTheServer`, which had pinned the opposite.
-- **Each lookup tool decodes its own argument struct** (`rdnsArgs` / `subdomainsArgs` / `cnamesArgs`, sharing an embedded `commonArgs`). They were one union struct, which with strict decoding would have kept a hole the schemas do not have: `ip_address` sent to `lookup_subdomains` decodes into a declared field, so the decoder accepts it and the tool ignores it. Add a new argument to the tool that declares it, not to `commonArgs`, unless all three take it. Do not merge them back.
+- **Every tool schema is closed and mcptool enforces it.** `closeSchemas` sets `additionalProperties: false` on every tool's top-level schema as one pass over the finished list (organization ADR-021 §10), so a tool added later cannot forget it; `mcptool.Add` refuses to register an open schema or one whose names are not the argument struct's. mcptool decodes every call before the handler runs: an undeclared name (in any other case too) or a wrong type is `invalid_arguments` naming it, and nothing runs (ADR-0002). A misspelled `limit` used to fall back to the default while the result read as the bounded set asked for, and `limit` is this server's only bound on a response.
+- **Each lookup tool decodes its own argument struct** (`rdnsArgs` / `subdomainsArgs` / `cnamesArgs`, sharing an embedded `commonArgs`). They were one union struct, which with strict decoding would have kept a hole the schemas do not have: `ip_address` sent to `lookup_subdomains` decodes into a declared field, so decoding accepts it and the tool ignores it. Add a new argument to the tool that declares it, not to `commonArgs`, unless all three take it. Do not merge them back.
 
 ## Gotchas
 
-- **The MCP protocol is nlink-jp/mcp's** (ADR-0001, organization ADR-030 §6).
-  `internal/mcp` never handles `initialize` or `server/discover` itself: `Serve`
-  registers `toolsList()` on a `server.ToolServer` and each handler calls
-  `toolsCall`. Tests replay their requests through the module's `client`
-  (`clienttest_test.go`) and run its three probe clients; do not write the
-  handshake by hand in a test. Before initialize, `tools/*` is -32602 — the
-  module's rule, not a defect. Argument names are matched exactly
-  (`decodeArgs`, `argNames`).
+- **The MCP protocol is nlink-jp/mcp's, the tool conventions nlink-jp/mcptool's**
+  (ADR-0001, ADR-0002; organization ADR-030, ADR-031). `internal/mcp` never
+  handles `initialize` or decodes arguments itself: `New` registers
+  `toolsList()` with `mcptool.Add` / `AddNoArgs`, and `cmdMCP` runs it with
+  `serve.Run`. An argument error is `invalid_arguments` naming the argument —
+  `lookup` runs the engine's target and filter checks first, in its order and
+  wording, so a filter error names `tld` or `apex_domain`. Tests run on
+  `mcptool/tooltest` (`clienttest_test.go`: `open`, `call`, `toolErr`, `drive`
+  for request lines, the probe matrix, the schema contract); compare codes
+  whole — `invalid_arguments` contains `invalid_argument`.
 
 - **The upstream CSV header is rotated by one column.** It declares `ipAddress,apexDomain,subdomain,tld,country,city,asn,organization` while a row actually arrives as `apexDomain,subdomain,tld,country,city,asn,organization,ipAddress` — the IP is **last**, not first. Trusting the header mislabels every single field. Every CSV request therefore pins `hide_header=true` and rows are mapped positionally through `thc.csvColumns`. `TestParseCSVCorrectsRotatedHeader` guards this with real captured bytes; **never** change that mapping without re-verifying against the JSON face for the same query.
 - **`matching_records: 0` means unknown, not none.** Upstream says so in a comment for very large blocks, and the CSV face reports no total at all. Code must read `Count` for what is held and treat 0 as "could not count".

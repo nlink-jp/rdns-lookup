@@ -61,7 +61,7 @@ Common to every lookup subcommand: `--json` (JSONL when bulk), `--raw` (upstream
 - **Validation gate, before any network I/O:**
   - `rdns`: an IP address, or a **CIDR block on an octet boundary only** (`/8`, `/16`, `/24`, `/32`).
     Upstream rejects `/25` and `/29` with HTTP 406, so reject them locally with an explicit error
-    (CLI exit 2, MCP `{code:"invalid_input"}`).
+    (CLI exit 2, MCP `{code:"invalid_input"}`; since ADR-0002 `invalid_arguments` naming `ip_address`).
   - `subdomains` / `cnames`: RFC hostname validation (≤253 total, labels 1–63 LDH, dot required, control
     characters and CRLF rejected). IDN is converted to punycode (porting `doh-lookup`'s RFC 3492
     implementation).

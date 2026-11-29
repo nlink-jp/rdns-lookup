@@ -58,7 +58,7 @@ CLI 兼ローカル MCP サーバーである。第三者の索引を引くだ�
 - **入力検証ゲート（ネットワーク I/O 前）**:
   - `rdns`: IP アドレス、または**オクテット境界の CIDR のみ**（`/8` `/16` `/24` `/32`）。
     上流は `/25` や `/29` を HTTP 406 で拒否するため、リクエスト前に明示エラーで弾く（CLI exit 2、
-    MCP `{code:"invalid_input"}`）。
+    MCP `{code:"invalid_input"}`。ADR-0002 からは `ip_address` を名指しする `invalid_arguments`）。
   - `subdomains` / `cnames`: RFC ホスト名検証（≤253 総長 / label 1–63 LDH / dot 必須 / 制御文字・CRLF 拒否）。
     IDN は punycode 変換（`doh-lookup` の RFC 3492 実装を移植）。
   - **`--tld` / `--apex` は単一 IP 指定時のみ許可**。上流は IP ブロックに対してフィルタを
