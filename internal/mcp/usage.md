@@ -15,9 +15,9 @@ No arguments. Returns this manual.
 Domains associated with an IP address or IP block.
 
 - `ip_address` (string, required) — an IP address, or a CIDR block **on an octet boundary** (`/8`, `/16`, `/24`, `/32`). Other prefix lengths are rejected before any request, because upstream answers them with HTTP 406.
-- `limit` (integer, optional) — records to retrieve. Default 100, which costs exactly one upstream request.
+- `limit` (integer, optional) — records to retrieve. Default 100 (also what `0` means), which costs exactly one upstream request. A negative `limit` is an `invalid_arguments` error naming `limit`.
 - `all` (boolean, optional) — retrieve up to the 50,000-record ceiling. Costs more of the shared rate-limit budget.
-- `tld` (array of string, optional) — TLD filter, e.g. `["com"]`. **Single addresses only.** Upstream silently ignores it for blocks, so passing it with a block is an `invalid_arguments` error (naming `tld`) rather than a filter that quietly does nothing.
+- `tld` (array of string, optional) — TLD filter, e.g. `["com"]`. **Single addresses only.** Upstream silently ignores it for blocks, so passing it with a block is an `invalid_arguments` error (naming `tld`) rather than a filter that quietly does nothing. An entry that cannot be a top-level domain (a character outside letters, digits, `-` and `_`, or an all-numeric one) is refused the same way, since it could only come back as an empty answer; a multi-label suffix such as `co.uk` is accepted.
 - `apex_domain` (string, optional) — apex-domain filter, e.g. `example.com`. Single addresses only, for the same reason.
 - `refresh` (boolean, optional) — bypass the local cache and re-query.
 
@@ -109,7 +109,7 @@ argument error names the argument in `details.argument`.
 
 | code | meaning | recovery |
 |---|---|---|
-| `invalid_arguments` | An argument this tool does not declare (names match exactly, case included — a typo, or another lookup tool's argument), one of the wrong JSON type (`limit` is an integer, `tld` an array, `all`/`refresh` booleans), a target that is blank or fails validation, or a filter combined with a block; `details.argument` names it. No upstream budget was spent. | Fix that argument: the message names the specific problem. For a CIDR block, use `/8`, `/16`, `/24`, or `/32`. For `tld`/`apex_domain`, query a single address, or filter the returned records yourself. |
+| `invalid_arguments` | An argument this tool does not declare (names match exactly, case included — a typo, or another lookup tool's argument), one of the wrong JSON type (`limit` is an integer, `tld` an array, `all`/`refresh` booleans), a target that is blank or fails validation, a filter combined with a block, a `tld` entry that cannot be a top-level domain, or a negative `limit`; `details.argument` names it. No upstream budget was spent. | Fix that argument: the message names the specific problem. For a CIDR block, use `/8`, `/16`, `/24`, or `/32`. For `tld`/`apex_domain`, query a single address, or filter the returned records yourself. |
 | `missing_argument` | The target (`ip_address`, `domain`, `target_domain`) was left out; `details.argument` names it. | Give the target. |
 | `rate_limited` | The upstream budget is spent. | Wait for replenishment — roughly 0.5 requests per second, 250 burst — then retry. Do not loop immediately. |
 | `internal_error` | A failure of the server's own (a result that could not be encoded). | Report it; calling again will not help. |

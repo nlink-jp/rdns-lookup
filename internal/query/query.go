@@ -165,6 +165,26 @@ func checkLabel(l string) error {
 	return nil
 }
 
+// CheckTLDs validates a normalized TLD filter list: each entry is one or more
+// dot-separated labels of the same syntax as a domain's, with a final label
+// that is not all-numeric. An entry that fails could never match an indexed
+// name, so sending it would come back as an empty answer that reads like a
+// real "nothing indexed".
+func CheckTLDs(tlds []string) error {
+	for _, t := range tlds {
+		labels := strings.Split(t, ".")
+		for _, l := range labels {
+			if err := checkLabel(l); err != nil {
+				return fmt.Errorf("%w: tld %q is not a top-level domain (%v)", ErrInvalid, t, strings.TrimPrefix(err.Error(), ErrInvalid.Error()+": "))
+			}
+		}
+		if allDigits(labels[len(labels)-1]) {
+			return fmt.Errorf("%w: tld %q is not a top-level domain (it is all-numeric)", ErrInvalid, t)
+		}
+	}
+	return nil
+}
+
 // NormalizeTLDs canonicalizes a TLD filter list: lowercase, leading dots
 // stripped, empties dropped, duplicates removed.
 func NormalizeTLDs(in []string) []string {

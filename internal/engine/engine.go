@@ -23,7 +23,7 @@ import (
 var ErrNoRecords = errors.New("no records indexed")
 
 // ArgError is a lookup refusing one of its arguments before anything is
-// sent. Arg says which: "target", "tld" or "apex". The message is the
+// sent. Arg says which: "target", "tld", "apex" or "limit". The message is the
 // check's own, and the error unwraps to it (query.ErrInvalid), so a caller
 // that names arguments — the MCP tools — need not run the checks again.
 type ArgError struct {
@@ -133,6 +133,9 @@ func (e *Engine) LookupRDNS(target string, opts Options) (*Result, error) {
 			"%w: upstream ignores --tld/--apex for block queries; query a single address, or filter the output",
 			query.ErrInvalid)}
 	}
+	if err := query.CheckTLDs(tlds); err != nil {
+		return nil, &ArgError{"tld", err}
+	}
 	if apex != "" {
 		if _, derr := query.ClassifyDomain(apex); derr != nil {
 			return nil, &ArgError{"apex", fmt.Errorf("%w: --apex %q is not a valid domain", query.ErrInvalid, apex)}
@@ -176,6 +179,10 @@ func (e *Engine) wantLimit(opts Options) int {
 
 // run is the shared path for all three lookups.
 func (e *Engine) run(kind thc.Kind, canonical string, block bool, tlds []string, apex string, opts Options) (*Result, error) {
+	if opts.Limit < 0 {
+		// A negative limit used to fall back to the default without a word.
+		return nil, &ArgError{"limit", fmt.Errorf("%w: --limit must be 0 (the default) or more, not %d", query.ErrInvalid, opts.Limit)}
+	}
 	want := e.wantLimit(opts)
 	key := cache.Key(string(kind), canonical, strconv.Itoa(want), strings.Join(tlds, "-"), apex)
 

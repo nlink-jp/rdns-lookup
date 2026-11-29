@@ -697,3 +697,44 @@ func TestEveryArgumentRefusalSaysWhichArgument(t *testing.T) {
 		}
 	}
 }
+
+// A TLD that could never match and a negative limit are refused before
+// anything is sent; a multi-label suffix and a leading dot still work.
+func TestImpossibleFiltersAndANegativeLimitAreRefused(t *testing.T) {
+	for _, c := range []struct {
+		opts Options
+		arg  string
+		msg  string
+	}{
+		{Options{TLDs: []string{"c<m"}}, "tld", `invalid input: tld "c<m" is not a top-level domain (label contains '<')`},
+		{Options{TLDs: []string{"com", "123"}}, "tld", `invalid input: tld "123" is not a top-level domain (it is all-numeric)`},
+		{Options{TLDs: []string{"-x"}}, "tld", `invalid input: tld "-x" is not a top-level domain (label cannot start or end with a hyphen)`},
+		{Options{Limit: -1}, "limit", "invalid input: --limit must be 0 (the default) or more, not -1"},
+	} {
+		e, f := newEngine(t, nil)
+		_, err := e.LookupRDNS("1.1.1.1", c.opts)
+		var ae *ArgError
+		if !errors.As(err, &ae) || ae.Arg != c.arg || err.Error() != c.msg || len(f.requests) != 0 {
+			t.Errorf("%+v: %v, want an ArgError about %s: %q, nothing fetched (%d)", c.opts, err, c.arg, c.msg, len(f.requests))
+		}
+	}
+	for _, kind := range []string{"subdomains", "cnames"} {
+		e, _ := newEngine(t, nil)
+		var err error
+		if kind == "subdomains" {
+			_, err = e.LookupSubdomains("example.com", Options{Limit: -5})
+		} else {
+			_, err = e.LookupCNAMEs("example.com", Options{Limit: -5})
+		}
+		var ae *ArgError
+		if !errors.As(err, &ae) || ae.Arg != "limit" {
+			t.Errorf("%s with a negative limit: %v", kind, err)
+		}
+	}
+	for _, ok := range [][]string{{"co.uk"}, {".com", "NET"}, {"xn--p1ai"}} {
+		e, _ := newEngine(t, nil)
+		if _, err := e.LookupRDNS("1.1.1.1", Options{TLDs: ok}); err != nil && !errors.Is(err, ErrNoRecords) {
+			t.Errorf("tld %v was refused: %v", ok, err)
+		}
+	}
+}

@@ -129,7 +129,7 @@ An index this large makes it easy to mistake a capped answer for a complete one,
 - **The upstream total travels with every result.** `matching_records` sits next to the count actually retrieved, and a partial answer is flagged `TRUNCATED` with a note saying how to get more. A `matching_records` of 0 means *unknown* — upstream declines to count very large blocks — not *none*.
 - **Duplicates are removed and counted.** Upstream returns the same domain twice (once with an empty `tld`, once populated) for roughly 15% of rows on a `/24`. They are dropped, the richer variant survives, and the number removed is reported.
 - **Both upstream faces are used correctly.** The JSON face paginates but silently caps `limit` at 100; the CSV face returns up to 50,000 rows and cannot paginate. The engine picks between them from the record count you asked for, and the result says which answered.
-- **Filters that would do nothing are refused.** Upstream accepts `--tld`/`--apex` on a block query and then ignores them, returning the unfiltered set. Combining them with a block is an error here instead.
+- **Filters that would do nothing are refused.** Upstream accepts `--tld`/`--apex` on a block query and then ignores them, returning the unfiltered set. Combining them with a block is an error here instead, and so is a `--tld` entry that cannot be a top-level domain (it could only come back as an empty answer that reads like "nothing indexed"). A negative `--limit` is an error too, rather than the default.
 - **Invalid targets never reach the network.** Only octet-boundary CIDR blocks exist upstream, so `/25` and `/29` are rejected locally with an explanation rather than costing a 406.
 
 ## Notes

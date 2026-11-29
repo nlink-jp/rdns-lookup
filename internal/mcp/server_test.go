@@ -215,6 +215,12 @@ func TestArgumentRefusalsAreTheEngines(t *testing.T) {
 				_, err := e.LookupRDNS("1.1.1.1", engine.Options{ApexDomain: "not a domain"})
 				return err
 			}},
+		{"lookup_rdns", `{"ip_address":"1.1.1.1","tld":["c<m"]}`, "tld",
+			func() error { _, err := e.LookupRDNS("1.1.1.1", engine.Options{TLDs: []string{"c<m"}}); return err }},
+		{"lookup_rdns", `{"ip_address":"1.1.1.1","limit":-1}`, "limit",
+			func() error { _, err := e.LookupRDNS("1.1.1.1", engine.Options{Limit: -1}); return err }},
+		{"lookup_cnames", `{"target_domain":"example.com","limit":-2}`, "limit",
+			func() error { _, err := e.LookupCNAMEs("example.com", engine.Options{Limit: -2}); return err }},
 		{"lookup_subdomains", `{"domain":"1.2.3.4"}`, "domain",
 			func() error { _, err := e.LookupSubdomains("1.2.3.4", engine.Options{}); return err }},
 		{"lookup_cnames", `{"target_domain":"1.2.3.4"}`, "target_domain",

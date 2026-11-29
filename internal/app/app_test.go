@@ -208,3 +208,26 @@ func TestParseInterspersed(t *testing.T) {
 		t.Errorf("stderr = %q, want the validation message (so the flag parsed)", stderr.String())
 	}
 }
+
+// An impossible TLD and a negative limit stop the CLI with exit 2, saying
+// why, before anything is sent.
+func TestImpossibleFilterAndNegativeLimitExitTwo(t *testing.T) {
+	isolate(t)
+	for _, c := range []struct {
+		cmd  string
+		args []string
+		want string
+	}{
+		{"rdns", []string{"--tld=c<m", "1.1.1.1"}, `tld "c<m" is not a top-level domain`},
+		{"rdns", []string{"--limit=-1", "1.1.1.1"}, "--limit must be 0 (the default) or more, not -1"},
+		{"subdomains", []string{"--limit=-3", "example.com"}, "--limit must be 0 (the default) or more, not -3"},
+	} {
+		var stdout, stderr bytes.Buffer
+		if got := runLookup(c.cmd, c.args, "test", &stdout, &stderr); got != exitError {
+			t.Errorf("%s %v = %d, want %d", c.cmd, c.args, got, exitError)
+		}
+		if !strings.Contains(stderr.String(), c.want) {
+			t.Errorf("%s %v: stderr %q, want it to say %q", c.cmd, c.args, stderr.String(), c.want)
+		}
+	}
+}

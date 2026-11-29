@@ -257,6 +257,8 @@ func (s *server) lookup(kind thc.Kind, target, field string, common commonArgs, 
 			name = "tld"
 		case "apex":
 			name = "apex_domain"
+		case "limit":
+			name = "limit"
 		}
 		return nil, argErr(name, err.Error())
 	case errors.Is(err, query.ErrInvalid), thc.IsInvalidTarget(err):

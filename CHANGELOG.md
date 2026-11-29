@@ -31,6 +31,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - A result that could not be encoded was coded `network_error`; it is
   `internal_error`.
+- **A `tld` that cannot be a top-level domain is refused**, naming `tld`
+  (CLI: exit 2). It used to be sent upstream and come back as `count: 0`,
+  which reads like a real "nothing indexed". An entry with a character
+  outside letters, digits, `-` and `_`, or an all-numeric one, is refused; a
+  multi-label suffix such as `co.uk` is accepted as before.
+- **A negative `limit` is refused**, naming `limit` (CLI `--limit`: exit 2).
+  It used to mean the default of 100 without a word. `0` still means the
+  default.
 
 ## [0.4.0] - 2026-11-28
 
