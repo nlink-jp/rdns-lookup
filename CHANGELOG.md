@@ -51,8 +51,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   joined with `,`, and a key whose parts hold `_` is hashed from its parts.
   Entries cached for a lookup with one TLD or none, and no `_` in its target,
   TLD or apex, keep their names and are still found; the others (several
-  TLDs, a `_` anywhere, a TLD written with a trailing dot, a key that was
-  already hashed) are fetched again, and are still counted and cleared.
+  TLDs, a `_` anywhere, a TLD or apex written with a trailing dot, a key that
+  was already hashed) are fetched again, and are still counted and cleared.
 - **A negative `limit` is refused**, naming `limit` (CLI `--limit`: exit 2).
   It used to mean the default of 100 without a word. `0` still means the
   default.
