@@ -93,8 +93,8 @@ func TestInitialize(t *testing.T) {
 	if info["name"] != "rdns-lookup" {
 		t.Errorf("serverInfo.name = %v", info["name"])
 	}
-	if !strings.Contains(res["instructions"].(string), "get_usage") {
-		t.Error("instructions should point at get_usage")
+	if res["instructions"] != Instructions {
+		t.Errorf("instructions = %q, want the package's Instructions", res["instructions"])
 	}
 }
 
@@ -111,14 +111,14 @@ func TestToolsListAdvertisesEveryTool(t *testing.T) {
 	e, cfg := newServer(t, fakeFetcher{})
 	got := drive(t, e, cfg, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
 	tools := got[0]["result"].(map[string]any)["tools"].([]any)
-	names := map[string]bool{}
+	var names []string
 	for _, tl := range tools {
-		names[tl.(map[string]any)["name"].(string)] = true
+		names = append(names, tl.(map[string]any)["name"].(string))
 	}
-	for _, want := range []string{"get_usage", "lookup_rdns", "lookup_subdomains", "lookup_cnames", "cache_status"} {
-		if !names[want] {
-			t.Errorf("tools/list is missing %q", want)
-		}
+	// In toolsList's order, which is the order a client lists them in.
+	want := []string{"get_usage", "lookup_rdns", "lookup_subdomains", "lookup_cnames", "cache_status"}
+	if strings.Join(names, ",") != strings.Join(want, ",") {
+		t.Errorf("tools/list = %v, want %v", names, want)
 	}
 }
 
@@ -263,27 +263,20 @@ func TestNoRecordsIsNotAnError(t *testing.T) {
 
 func TestRateLimitedMapsToItsOwnCode(t *testing.T) {
 	e, cfg := newServer(t, fakeFetcher{err: thc.ErrRateLimited})
-	text, isErr := toolText(t, drive(t, e, cfg, req("lookup_rdns", `{"ip_address":"1.1.1.1"}`))[0])
-	if !isErr {
-		t.Fatal("a rate-limited fetch should be an error result")
-	}
-	var errObj map[string]string
-	if err := json.Unmarshal([]byte(text), &errObj); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if errObj["code"] != "rate_limited" {
-		t.Errorf("code = %q, want rate_limited", errObj["code"])
-	}
-	if !strings.Contains(errObj["message"], "wait") {
-		t.Errorf("message %q should tell the caller to wait", errObj["message"])
+	te := toolErr(t, open(t, e, cfg), "lookup_rdns", `{"ip_address":"1.1.1.1"}`)
+	want := thc.ErrRateLimited.Error() + ": the upstream budget is spent; wait for replenishment (about 0.5 requests/second) and retry"
+	if te.Code != CodeRateLimited || te.Message != want {
+		t.Errorf("rate limited: %+v, want %q", te, want)
 	}
 }
 
 func TestNetworkErrorCode(t *testing.T) {
-	e, cfg := newServer(t, fakeFetcher{err: &thc.APIError{StatusCode: 502, Detail: "bad gateway"}})
-	text, _ := toolText(t, drive(t, e, cfg, req("lookup_rdns", `{"ip_address":"1.1.1.1"}`))[0])
-	if !strings.Contains(text, "network_error") {
-		t.Errorf("error %q should be network_error", text)
+	upstream := &thc.APIError{StatusCode: 502, Detail: "bad gateway"}
+	e, cfg := newServer(t, fakeFetcher{err: upstream})
+	te := toolErr(t, open(t, e, cfg), "lookup_rdns", `{"ip_address":"1.1.1.1"}`)
+	_, engErr := e.LookupRDNS("1.1.1.1", engine.Options{Refresh: true})
+	if te.Code != CodeNetworkError || engErr == nil || te.Message != engErr.Error() {
+		t.Errorf("an upstream failure: %+v, want network_error with the engine's %v", te, engErr)
 	}
 }
 
