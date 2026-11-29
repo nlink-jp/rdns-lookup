@@ -67,7 +67,7 @@ These changes share one commit: each follows from swapping the shell for mcptool
 
 - A result that could not be encoded was coded `network_error` (one of policy §4's "wrong code for a failure to write the result").
 - A `tld` or `apex_domain` error on a block came back as the same `invalid_input` as a bad target, so the caller could not tell which argument was at fault (2 above).
-- A `tld` that cannot be a top-level domain (a character it cannot hold, all digits) was sent to the index and came back as `count: 0`, which cannot be told from a real "nothing indexed". It is now refused before anything is sent, naming `tld` (the `fix:` commit; the CLI exits 2).
+- A `tld` that cannot be a top-level domain (a character it cannot hold, all digits) was sent to the index and came back as `count: 0`, which cannot be told from a real "nothing indexed". It is now refused before anything is sent, naming `tld` (the `fix:` commit; the CLI exits 2). A Unicode TLD such as `рф` is sent as its A-label (`xn--p1ai`), through the encoder a domain target goes through (the independent pass found it refused at first).
 - A negative `limit` meant the default of 100 without a word. It is now refused, naming `limit` (the same commit).
 
 ## Consequences

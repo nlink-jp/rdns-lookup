@@ -133,7 +133,8 @@ func (e *Engine) LookupRDNS(target string, opts Options) (*Result, error) {
 			"%w: upstream ignores --tld/--apex for block queries; query a single address, or filter the output",
 			query.ErrInvalid)}
 	}
-	if err := query.CheckTLDs(tlds); err != nil {
+	tlds, err = query.CanonicalTLDs(tlds)
+	if err != nil {
 		return nil, &ArgError{"tld", err}
 	}
 	if apex != "" {

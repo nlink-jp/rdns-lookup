@@ -165,24 +165,40 @@ func checkLabel(l string) error {
 	return nil
 }
 
-// CheckTLDs validates a normalized TLD filter list: each entry is one or more
-// dot-separated labels of the same syntax as a domain's, with a final label
-// that is not all-numeric. An entry that fails could never match an indexed
-// name, so sending it would come back as an empty answer that reads like a
-// real "nothing indexed".
-func CheckTLDs(tlds []string) error {
+// CanonicalTLDs turns a normalized TLD filter list into what is sent: each
+// entry in its A-label form (a U-label such as "рф" is converted with the
+// same encoder a domain target goes through), refused unless it is one or
+// more dot-separated labels of a domain's syntax with a final label that is
+// not all-numeric, and without duplicates. An entry that fails could never
+// match an indexed name, so sending it would come back as an empty answer
+// that reads like a real "nothing indexed".
+func CanonicalTLDs(tlds []string) ([]string, error) {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(tlds))
 	for _, t := range tlds {
-		labels := strings.Split(t, ".")
+		a := t
+		if !isASCII(a) {
+			conv, err := idn.ToASCII(a)
+			if err != nil {
+				return nil, fmt.Errorf("%w: tld %q is not a top-level domain (%v)", ErrInvalid, t, err)
+			}
+			a = conv
+		}
+		labels := strings.Split(a, ".")
 		for _, l := range labels {
 			if err := checkLabel(l); err != nil {
-				return fmt.Errorf("%w: tld %q is not a top-level domain (%v)", ErrInvalid, t, strings.TrimPrefix(err.Error(), ErrInvalid.Error()+": "))
+				return nil, fmt.Errorf("%w: tld %q is not a top-level domain (%v)", ErrInvalid, t, strings.TrimPrefix(err.Error(), ErrInvalid.Error()+": "))
 			}
 		}
 		if allDigits(labels[len(labels)-1]) {
-			return fmt.Errorf("%w: tld %q is not a top-level domain (it is all-numeric)", ErrInvalid, t)
+			return nil, fmt.Errorf("%w: tld %q is not a top-level domain (it is all-numeric)", ErrInvalid, t)
+		}
+		if !seen[a] {
+			seen[a] = true
+			out = append(out, a)
 		}
 	}
-	return nil
+	return out, nil
 }
 
 // NormalizeTLDs canonicalizes a TLD filter list: lowercase, leading dots
@@ -192,7 +208,7 @@ func NormalizeTLDs(in []string) []string {
 	out := make([]string, 0, len(in))
 	for _, t := range in {
 		t = strings.ToLower(strings.TrimSpace(t))
-		t = strings.TrimPrefix(t, ".")
+		t = strings.TrimSuffix(strings.TrimPrefix(t, "."), ".")
 		if t == "" || seen[t] {
 			continue
 		}

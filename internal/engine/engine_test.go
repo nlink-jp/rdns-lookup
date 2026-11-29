@@ -709,6 +709,7 @@ func TestImpossibleFiltersAndANegativeLimitAreRefused(t *testing.T) {
 		{Options{TLDs: []string{"c<m"}}, "tld", `invalid input: tld "c<m" is not a top-level domain (label contains '<')`},
 		{Options{TLDs: []string{"com", "123"}}, "tld", `invalid input: tld "123" is not a top-level domain (it is all-numeric)`},
 		{Options{TLDs: []string{"-x"}}, "tld", `invalid input: tld "-x" is not a top-level domain (label cannot start or end with a hyphen)`},
+		{Options{TLDs: []string{"co.<x"}}, "tld", `invalid input: tld "co.<x" is not a top-level domain (label contains '<')`},
 		{Options{Limit: -1}, "limit", "invalid input: --limit must be 0 (the default) or more, not -1"},
 	} {
 		e, f := newEngine(t, nil)
@@ -731,10 +732,25 @@ func TestImpossibleFiltersAndANegativeLimitAreRefused(t *testing.T) {
 			t.Errorf("%s with a negative limit: %v", kind, err)
 		}
 	}
-	for _, ok := range [][]string{{"co.uk"}, {".com", "NET"}, {"xn--p1ai"}} {
-		e, _ := newEngine(t, nil)
-		if _, err := e.LookupRDNS("1.1.1.1", Options{TLDs: ok}); err != nil && !errors.Is(err, ErrNoRecords) {
-			t.Errorf("tld %v was refused: %v", ok, err)
+	// What is sent: a multi-label suffix as it is, dots and case
+	// normalized, a U-label in its A-label form, duplicates once.
+	for _, c := range []struct {
+		in   []string
+		sent string
+	}{
+		{[]string{"co.uk"}, "co.uk"},
+		{[]string{".com", "NET", "com."}, "com,net"},
+		{[]string{"xn--p1ai"}, "xn--p1ai"},
+		{[]string{"рф", "xn--p1ai"}, "xn--p1ai"},
+		{[]string{"中国"}, "xn--fiqs8s"},
+	} {
+		e, f := newEngine(t, nil)
+		if _, err := e.LookupRDNS("1.1.1.1", Options{TLDs: c.in}); err != nil && !errors.Is(err, ErrNoRecords) {
+			t.Errorf("tld %v was refused: %v", c.in, err)
+			continue
+		}
+		if len(f.requests) == 0 || strings.Join(f.requests[0].TLDs, ",") != c.sent {
+			t.Errorf("tld %v: sent %+v, want %s", c.in, f.requests, c.sent)
 		}
 	}
 }

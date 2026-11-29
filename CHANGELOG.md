@@ -37,7 +37,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (CLI: exit 2). It used to be sent upstream and come back as `count: 0`,
   which reads like a real "nothing indexed". An entry with a character
   outside letters, digits, `-` and `_`, or an all-numeric one, is refused; a
-  multi-label suffix such as `co.uk` is accepted as before.
+  multi-label suffix such as `co.uk` is accepted as before. A Unicode TLD
+  such as `рф` is now sent in its punycode form (`xn--p1ai`), as a domain
+  target always was, and a trailing dot is dropped as a leading one was.
 - **A negative `limit` is refused**, naming `limit` (CLI `--limit`: exit 2).
   It used to mean the default of 100 without a word. `0` still means the
   default.
