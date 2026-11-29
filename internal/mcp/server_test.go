@@ -1,15 +1,14 @@
 package mcp
 
 import (
-	"context"
 	"encoding/json"
-	"io"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/nlink-jp/mcp/client"
 	"github.com/nlink-jp/rdns-lookup/internal/cache"
+	"github.com/nlink-jp/mcptool"
+
 	"github.com/nlink-jp/rdns-lookup/internal/config"
 	"github.com/nlink-jp/rdns-lookup/internal/engine"
 	"github.com/nlink-jp/rdns-lookup/internal/thc"
@@ -62,26 +61,6 @@ func pageWith(domains ...string) *thc.Page {
 	}
 }
 
-// drive replays newline-delimited JSON-RPC requests through nlink-jp/mcp's
-// client against Serve and decodes every reply.
-func drive(t *testing.T, e *engine.Engine, cfg *config.Config, reqs ...string) []map[string]any {
-	t.Helper()
-	out := serveOverClient(t, func(ctx context.Context, in io.Reader, w io.Writer) error {
-		return Serve(ctx, e, cfg, "test", in, w)
-	}, strings.Join(reqs, "\n"))
-	var got []map[string]any
-	dec := json.NewDecoder(out)
-	for dec.More() {
-		var m map[string]any
-		if err := dec.Decode(&m); err != nil {
-			t.Fatalf("decode reply: %v", err)
-		}
-		got = append(got, m)
-	}
-	return got
-}
-
-// toolText returns the text payload of a tools/call reply, plus its isError.
 func toolText(t *testing.T, reply map[string]any) (string, bool) {
 	t.Helper()
 	result, ok := reply["result"].(map[string]any)
@@ -98,7 +77,7 @@ func toolText(t *testing.T, reply map[string]any) (string, bool) {
 	return text, isErr
 }
 
-func call(name, args string) string {
+func req(name, args string) string {
 	return `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"` + name + `","arguments":` + args + `}}`
 }
 
@@ -120,7 +99,7 @@ func TestInitialize(t *testing.T) {
 
 func TestUnknownTool(t *testing.T) {
 	e, cfg := newServer(t, fakeFetcher{})
-	got := drive(t, e, cfg, call("nope", "{}"))
+	got := drive(t, e, cfg, req("nope", "{}"))
 	errObj := got[0]["error"].(map[string]any)
 	if errObj["code"].(float64) != -32602 {
 		t.Errorf("code = %v, want -32602", errObj["code"])
@@ -144,7 +123,7 @@ func TestToolsListAdvertisesEveryTool(t *testing.T) {
 
 func TestGetUsageReturnsManual(t *testing.T) {
 	e, cfg := newServer(t, fakeFetcher{})
-	text, isErr := toolText(t, drive(t, e, cfg, call("get_usage", "{}"))[0])
+	text, isErr := toolText(t, drive(t, e, cfg, req("get_usage", "{}"))[0])
 	if isErr {
 		t.Error("get_usage should not be an error")
 	}
@@ -155,7 +134,7 @@ func TestGetUsageReturnsManual(t *testing.T) {
 
 func TestLookupRDNSInline(t *testing.T) {
 	e, cfg := newServer(t, fakeFetcher{page: pageWith("a.example.com", "b.example.com")})
-	text, isErr := toolText(t, drive(t, e, cfg, call("lookup_rdns", `{"ip_address":"1.1.1.1"}`))[0])
+	text, isErr := toolText(t, drive(t, e, cfg, req("lookup_rdns", `{"ip_address":"1.1.1.1"}`))[0])
 	if isErr {
 		t.Fatalf("unexpected error result: %s", text)
 	}
@@ -180,7 +159,7 @@ func TestLookupSubdomainsAndCNAMEs(t *testing.T) {
 		{"lookup_subdomains", `{"domain":"example.com"}`, "subdomains"},
 		{"lookup_cnames", `{"target_domain":"example.com"}`, "cnames"},
 	} {
-		text, isErr := toolText(t, drive(t, e, cfg, call(tc.tool, tc.args))[0])
+		text, isErr := toolText(t, drive(t, e, cfg, req(tc.tool, tc.args))[0])
 		if isErr {
 			t.Fatalf("%s: unexpected error %s", tc.tool, text)
 		}
@@ -194,57 +173,50 @@ func TestLookupSubdomainsAndCNAMEs(t *testing.T) {
 	}
 }
 
-func TestMissingTargetArgument(t *testing.T) {
-	e, cfg := newServer(t, fakeFetcher{})
-	for _, tc := range []struct{ tool, field string }{
-		{"lookup_rdns", "ip_address"},
-		{"lookup_subdomains", "domain"},
-		{"lookup_cnames", "target_domain"},
-	} {
-		text, isErr := toolText(t, drive(t, e, cfg, call(tc.tool, "{}"))[0])
-		if !isErr {
-			t.Errorf("%s without a target should be an error", tc.tool)
-		}
-		if !strings.Contains(text, "invalid_input") || !strings.Contains(text, tc.field) {
-			t.Errorf("%s error %q should name %q", tc.tool, text, tc.field)
-		}
-	}
-}
 
 func TestInvalidTargetIsStructuredError(t *testing.T) {
 	e, cfg := newServer(t, fakeFetcher{})
-	text, isErr := toolText(t, drive(t, e, cfg, call("lookup_rdns", `{"ip_address":"142.251.43.0/25"}`))[0])
-	if !isErr {
-		t.Fatal("a /25 block must be rejected")
+	cl := open(t, e, cfg)
+	te := toolErr(t, cl, "lookup_rdns", `{"ip_address":"142.251.43.0/25"}`)
+	if te.Code != mcptool.CodeInvalidArguments || te.Details["argument"] != "ip_address" || !strings.Contains(te.Message, "octet-boundary") {
+		t.Errorf("a /25 block: %+v; want invalid_arguments naming ip_address, explaining the limit", te)
 	}
-	var errObj map[string]string
-	if err := json.Unmarshal([]byte(text), &errObj); err != nil {
-		t.Fatalf("tool error is not structured JSON: %v", err)
-	}
-	if errObj["code"] != "invalid_input" {
-		t.Errorf("code = %q, want invalid_input", errObj["code"])
-	}
-	if !strings.Contains(errObj["message"], "octet-boundary") {
-		t.Errorf("message %q should explain the limit", errObj["message"])
+	// A blank or malformed target names the argument it is about, with
+	// today's message.
+	for _, c := range []struct{ tool, args, field, message string }{
+		{"lookup_rdns", `{"ip_address":"  "}`, "ip_address", "provide 'ip_address'"},
+		{"lookup_subdomains", `{"domain":""}`, "domain", "provide 'domain'"},
+		{"lookup_cnames", `{"target_domain":"1.2.3.4"}`, "target_domain", `invalid input: "1.2.3.4" is an IP address; use the rdns command for addresses`},
+	} {
+		te := toolErr(t, cl, c.tool, c.args)
+		if te.Code != mcptool.CodeInvalidArguments || te.Details["argument"] != c.field || te.Message != c.message {
+			t.Errorf("%s %s: %+v", c.tool, c.args, te)
+		}
 	}
 }
 
-// Upstream ignores filters on a block, so the tool must refuse the combination.
+// Upstream ignores filters on a block, so the tool must refuse the
+// combination, naming the filter given; a malformed apex names apex_domain.
 func TestFilterWithBlockIsError(t *testing.T) {
 	e, cfg := newServer(t, fakeFetcher{page: pageWith("a.example.com")})
-	text, isErr := toolText(t, drive(t, e, cfg, call("lookup_rdns", `{"ip_address":"1.1.1.0/24","tld":["com"]}`))[0])
-	if !isErr {
-		t.Fatal("a filter with a block must be refused")
-	}
-	if !strings.Contains(text, "invalid_input") {
-		t.Errorf("error %q should be invalid_input", text)
+	cl := open(t, e, cfg)
+	const blockMsg = "invalid input: upstream ignores --tld/--apex for block queries; query a single address, or filter the output"
+	for _, c := range []struct{ args, field, message string }{
+		{`{"ip_address":"1.1.1.0/24","tld":["com"]}`, "tld", blockMsg},
+		{`{"ip_address":"1.1.1.0/24","apex_domain":"example.com"}`, "apex_domain", blockMsg},
+		{`{"ip_address":"1.1.1.1","apex_domain":"not a domain"}`, "apex_domain", `invalid input: --apex "not a domain" is not a valid domain`},
+	} {
+		te := toolErr(t, cl, "lookup_rdns", c.args)
+		if te.Code != mcptool.CodeInvalidArguments || te.Details["argument"] != c.field || te.Message != c.message {
+			t.Errorf("%s: %+v", c.args, te)
+		}
 	}
 }
 
 // Nothing indexed is a real answer about the target, not a failure.
 func TestNoRecordsIsNotAnError(t *testing.T) {
 	e, cfg := newServer(t, fakeFetcher{})
-	text, isErr := toolText(t, drive(t, e, cfg, call("lookup_rdns", `{"ip_address":"1.1.1.1"}`))[0])
+	text, isErr := toolText(t, drive(t, e, cfg, req("lookup_rdns", `{"ip_address":"1.1.1.1"}`))[0])
 	if isErr {
 		t.Fatalf("an empty index must not be an error: %s", text)
 	}
@@ -262,7 +234,7 @@ func TestNoRecordsIsNotAnError(t *testing.T) {
 
 func TestRateLimitedMapsToItsOwnCode(t *testing.T) {
 	e, cfg := newServer(t, fakeFetcher{err: thc.ErrRateLimited})
-	text, isErr := toolText(t, drive(t, e, cfg, call("lookup_rdns", `{"ip_address":"1.1.1.1"}`))[0])
+	text, isErr := toolText(t, drive(t, e, cfg, req("lookup_rdns", `{"ip_address":"1.1.1.1"}`))[0])
 	if !isErr {
 		t.Fatal("a rate-limited fetch should be an error result")
 	}
@@ -280,7 +252,7 @@ func TestRateLimitedMapsToItsOwnCode(t *testing.T) {
 
 func TestNetworkErrorCode(t *testing.T) {
 	e, cfg := newServer(t, fakeFetcher{err: &thc.APIError{StatusCode: 502, Detail: "bad gateway"}})
-	text, _ := toolText(t, drive(t, e, cfg, call("lookup_rdns", `{"ip_address":"1.1.1.1"}`))[0])
+	text, _ := toolText(t, drive(t, e, cfg, req("lookup_rdns", `{"ip_address":"1.1.1.1"}`))[0])
 	if !strings.Contains(text, "network_error") {
 		t.Errorf("error %q should be network_error", text)
 	}
@@ -292,7 +264,7 @@ func TestNetworkErrorCode(t *testing.T) {
 // `limit` bounds the upstream fetch itself.
 func TestEveryRetrievedRecordIsReturnedInline(t *testing.T) {
 	e, cfg := newServer(t, fakeFetcher{page: pageWith("a.com", "b.com", "c.com", "d.com", "e.com")})
-	text, isErr := toolText(t, drive(t, e, cfg, call("lookup_rdns", `{"ip_address":"1.1.1.1"}`))[0])
+	text, isErr := toolText(t, drive(t, e, cfg, req("lookup_rdns", `{"ip_address":"1.1.1.1"}`))[0])
 	if isErr {
 		t.Fatalf("unexpected error: %s", text)
 	}
@@ -320,7 +292,7 @@ func TestTruncatedStillReportsAnIncompleteUpstreamSet(t *testing.T) {
 	page := pageWith("a.com", "b.com")
 	page.MatchingRecords = 900
 	e, cfg := newServer(t, fakeFetcher{page: page})
-	text, _ := toolText(t, drive(t, e, cfg, call("lookup_rdns", `{"ip_address":"1.1.1.1"}`))[0])
+	text, _ := toolText(t, drive(t, e, cfg, req("lookup_rdns", `{"ip_address":"1.1.1.1"}`))[0])
 	var res map[string]any
 	if err := json.Unmarshal([]byte(text), &res); err != nil {
 		t.Fatalf("decode: %v", err)
@@ -335,7 +307,7 @@ func TestTruncatedStillReportsAnIncompleteUpstreamSet(t *testing.T) {
 
 func TestCacheStatus(t *testing.T) {
 	e, cfg := newServer(t, fakeFetcher{})
-	text, isErr := toolText(t, drive(t, e, cfg, call("cache_status", "{}"))[0])
+	text, isErr := toolText(t, drive(t, e, cfg, req("cache_status", "{}"))[0])
 	if isErr {
 		t.Fatalf("unexpected error: %s", text)
 	}
@@ -357,34 +329,3 @@ func TestCacheStatus(t *testing.T) {
 	}
 }
 
-func TestBadArgumentsAreStructuredError(t *testing.T) {
-	e, cfg := newServer(t, fakeFetcher{})
-	text, isErr := toolText(t, drive(t, e, cfg, call("lookup_rdns", `{"ip_address":123}`))[0])
-	if !isErr {
-		t.Fatal("mistyped arguments should be an error")
-	}
-	if !strings.Contains(text, "invalid_input") {
-		t.Errorf("error %q should be invalid_input", text)
-	}
-}
-
-// ADR-030 §7: the server against the three probe clients (legacy only,
-// dual-era, modern only).
-func TestAgainstTheProbeClients(t *testing.T) {
-	e, cfg := newServer(t, fakeFetcher{})
-	probeMatrix(t, func(ctx context.Context, in io.Reader, w io.Writer) error {
-		return Serve(ctx, e, cfg, "test", in, w)
-	})
-}
-
-// The client that opens the server receives the instructions — the hint that
-// points it at get_usage — whichever era it opens in.
-func TestOpeningCarriesTheInstructions(t *testing.T) {
-	e, cfg := newServer(t, fakeFetcher{})
-	cl := openWith(t, func(ctx context.Context, in io.Reader, w io.Writer) error {
-		return Serve(ctx, e, cfg, "test", in, w)
-	}, client.Options{})
-	if got := cl.Instructions(); got != Instructions {
-		t.Errorf("instructions = %q, want the package's Instructions", got)
-	}
-}

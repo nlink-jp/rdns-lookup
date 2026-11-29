@@ -1,14 +1,14 @@
 package mcp
 
 import (
-	"bytes"
 	"context"
 	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"reflect"
 	"strings"
+
+	"github.com/nlink-jp/mcptool"
 
 	"github.com/nlink-jp/rdns-lookup/internal/engine"
 	"github.com/nlink-jp/rdns-lookup/internal/query"
@@ -56,106 +56,6 @@ func closeSchemas(defs []map[string]any) []map[string]any {
 		}
 	}
 	return defs
-}
-
-// decodeArgs decodes a tool's arguments strictly: an argument the tool does not
-// declare is refused by name, and a malformed argument object is refused rather
-// than read as an empty one. Every tool decodes through here.
-//
-// closeSchemas above is only the declared half of org ADR-021 §4 — what a
-// schema-checking client refuses before the call. This is the half that
-// actually refuses, and it is needed because not every client checks the
-// schema, and a caller speaking JSON-RPC directly checks nothing. The plain
-// json.Unmarshal this replaces accepted any field it did not recognize, so a
-// misspelt `limit` fell back to the default while the result read as the
-// bounded set that was asked for — and `limit` is this server's only bound on
-// the response, because every record retrieved comes back inline.
-func decodeArgs(raw json.RawMessage, into any) error {
-	raw = bytes.TrimSpace(raw)
-	// Omitted or null arguments mean the empty object, not an error: the
-	// required-target check below produces the useful message in that case.
-	if len(raw) == 0 || string(raw) == "null" {
-		raw = []byte("{}")
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(into); err != nil {
-		return errors.New("arguments: " + err.Error())
-	}
-	// encoding/json matches names case-insensitively, so "IP" would reach ip.
-	// The schema names every argument exactly; refuse any other spelling by
-	// name, as an undeclared argument is.
-	var names map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &names); err != nil {
-		return errors.New("arguments: " + err.Error())
-	}
-	declared := argNames(into)
-	for n := range names {
-		if !declared(n) {
-			return fmt.Errorf("arguments: json: unknown field %q", n)
-		}
-	}
-	return nil
-}
-
-// argNames reports whether a name is an argument the decode target declares,
-// spelt as declared. A field with an explicit json name accepts that name
-// exactly; a field without one is matched as encoding/json matches it (any
-// case), since no spelling is declared for it; an embedded struct's fields
-// count as the target's own; "-" fields are not arguments. A target that is
-// not a struct (a map, say) declares no names, so every name passes here and
-// is left to the decoder.
-func argNames(into any) func(string) bool {
-	t := reflect.TypeOf(into)
-	for t != nil && t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
-	if t == nil || t.Kind() != reflect.Struct {
-		return func(string) bool { return true }
-	}
-	exact := map[string]bool{}
-	var loose []string
-	var walk func(reflect.Type)
-	walk = func(t reflect.Type) {
-		for i := 0; i < t.NumField(); i++ {
-			f := t.Field(i)
-			tag := f.Tag.Get("json")
-			if tag == "-" {
-				continue
-			}
-			name, _, _ := strings.Cut(tag, ",")
-			if f.Anonymous && name == "" {
-				ft := f.Type
-				for ft.Kind() == reflect.Pointer {
-					ft = ft.Elem()
-				}
-				if ft.Kind() == reflect.Struct {
-					walk(ft)
-					continue
-				}
-			}
-			if !f.IsExported() {
-				continue
-			}
-			if name == "" {
-				loose = append(loose, f.Name)
-			} else {
-				exact[name] = true
-			}
-		}
-	}
-	walk(t)
-	return func(n string) bool {
-		if exact[n] {
-			return true
-		}
-		for _, l := range loose {
-			if strings.EqualFold(l, n) {
-				return true
-			}
-		}
-		return false
-	}
 }
 
 // toolsList returns the advertised tool set with JSON Schema for each input.
@@ -229,32 +129,56 @@ func toolsList() []map[string]any {
 	})
 }
 
-// toolsCall dispatches one call by tool name and builds its result. The
-// engine takes no context: a cancelled call still runs its lookup to the end,
-// and the module drops the answer.
-func (s *server) toolsCall(_ context.Context, name string, args json.RawMessage) toolResult {
-	switch name {
-	case "get_usage":
-		// No arguments — which still means "none", not "any".
-		if err := decodeArgs(args, &struct{}{}); err != nil {
-			return errorResult("invalid_input", err.Error())
-		}
-		return textResult(false, usageMarkdown)
-	case "lookup_rdns":
-		return s.toolLookup(thc.KindRDNS, args)
-	case "lookup_subdomains":
-		return s.toolLookup(thc.KindSubdomains, args)
-	case "lookup_cnames":
-		return s.toolLookup(thc.KindCNAMEs, args)
-	case "cache_status":
-		if err := decodeArgs(args, &struct{}{}); err != nil {
-			return errorResult("invalid_input", err.Error())
-		}
-		return s.toolCacheStatus()
-	default:
-		// Not reached: the protocol layer refuses a tool it did not register.
-		return textResult(true, "unknown tool: "+name)
+// register adds every tool of toolsList to ms, in order, each with its
+// arguments decoded by mcptool before the handler runs (ADR-0002). The engine
+// takes no context: a cancelled call still runs its lookup to the end, and
+// the module drops the answer.
+func (s *server) register(ms *mcptool.Server) error {
+	handlers := map[string]func(t mcptool.Tool) error{
+		"get_usage": func(t mcptool.Tool) error {
+			return mcptool.AddNoArgs(ms, t, func(context.Context) (any, error) { return mcptool.Text(usageMarkdown), nil })
+		},
+		"lookup_rdns": func(t mcptool.Tool) error {
+			return mcptool.Add(ms, t, func(_ context.Context, a rdnsArgs) (any, error) {
+				return s.lookup(thc.KindRDNS, a.IPAddress, "ip_address", a.commonArgs, a.TLD, a.ApexDomain)
+			})
+		},
+		"lookup_subdomains": func(t mcptool.Tool) error {
+			return mcptool.Add(ms, t, func(_ context.Context, a subdomainsArgs) (any, error) {
+				return s.lookup(thc.KindSubdomains, a.Domain, "domain", a.commonArgs, nil, "")
+			})
+		},
+		"lookup_cnames": func(t mcptool.Tool) error {
+			return mcptool.Add(ms, t, func(_ context.Context, a cnamesArgs) (any, error) {
+				return s.lookup(thc.KindCNAMEs, a.TargetDomain, "target_domain", a.commonArgs, nil, "")
+			})
+		},
+		"cache_status": func(t mcptool.Tool) error {
+			return mcptool.AddNoArgs(ms, t, func(context.Context) (any, error) { return s.toolCacheStatus(), nil })
+		},
 	}
+	for _, def := range toolsList() {
+		name, _ := def["name"].(string)
+		desc, _ := def["description"].(string)
+		schema, err := json.Marshal(def["inputSchema"])
+		if err != nil {
+			return fmt.Errorf("tool %s: %w", name, err)
+		}
+		add, ok := handlers[name]
+		if !ok {
+			return fmt.Errorf("tool %s has no handler", name)
+		}
+		if err := add(mcptool.Tool{Name: name, Description: desc, InputSchema: schema}); err != nil {
+			return fmt.Errorf("tool %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+// argErr is an argument error the handler finds: invalid_arguments naming
+// the argument (ADR-0002).
+func argErr(name, msg string) error {
+	return mcptool.NewError(mcptool.CodeInvalidArguments, msg).With("argument", name)
 }
 
 // commonArgs are the arguments all three lookup tools share. They are embedded
@@ -272,8 +196,8 @@ type commonArgs struct {
 // that would have kept a hole the schemas do not have: `ip_address` sent to
 // lookup_subdomains decodes into a declared field, so the decoder accepts it
 // and the tool then ignores it — the same silent-drop this change exists to
-// remove, one step in. Splitting the structs lets the decoder enforce each
-// tool's own schema instead of a rule written out beside it.
+// remove, one step in. Splitting the structs lets mcptool enforce each tool's
+// own schema instead of a rule written out beside it.
 type rdnsArgs struct {
 	IPAddress  string   `json:"ip_address"`
 	TLD        []string `json:"tld"`
@@ -291,36 +215,35 @@ type cnamesArgs struct {
 	commonArgs
 }
 
-func (s *server) toolLookup(kind thc.Kind, raw json.RawMessage) toolResult {
-	var (
-		target, field string
-		common        commonArgs
-		tlds          []string
-		apexDomain    string
-	)
-	switch kind {
-	case thc.KindSubdomains:
-		var a subdomainsArgs
-		if err := decodeArgs(raw, &a); err != nil {
-			return errorResult("invalid_input", err.Error())
-		}
-		target, field, common = a.Domain, "domain", a.commonArgs
-	case thc.KindCNAMEs:
-		var a cnamesArgs
-		if err := decodeArgs(raw, &a); err != nil {
-			return errorResult("invalid_input", err.Error())
-		}
-		target, field, common = a.TargetDomain, "target_domain", a.commonArgs
-	default:
-		var a rdnsArgs
-		if err := decodeArgs(raw, &a); err != nil {
-			return errorResult("invalid_input", err.Error())
-		}
-		target, field, common = a.IPAddress, "ip_address", a.commonArgs
-		tlds, apexDomain = a.TLD, a.ApexDomain
-	}
+// lookup runs one lookup tool. target is the value of the argument named
+// field. The engine's argument checks are run here first, in its order, so
+// that each refusal names the argument it is about; a refusal from the
+// upstream index names the target.
+func (s *server) lookup(kind thc.Kind, target, field string, common commonArgs, tlds []string, apexDomain string) (any, error) {
 	if strings.TrimSpace(target) == "" {
-		return errorResult("invalid_input", "provide '"+field+"'")
+		return nil, argErr(field, "provide '"+field+"'")
+	}
+	if kind == thc.KindRDNS {
+		addr, err := query.ClassifyAddress(target)
+		if err != nil {
+			return nil, argErr(field, err.Error())
+		}
+		normTLDs := query.NormalizeTLDs(tlds)
+		apex := strings.ToLower(strings.TrimSpace(apexDomain))
+		if addr.Block && (len(normTLDs) > 0 || apex != "") {
+			name := "tld"
+			if len(normTLDs) == 0 {
+				name = "apex_domain"
+			}
+			return nil, argErr(name, fmt.Sprintf("%v: upstream ignores --tld/--apex for block queries; query a single address, or filter the output", query.ErrInvalid))
+		}
+		if apex != "" {
+			if _, derr := query.ClassifyDomain(apex); derr != nil {
+				return nil, argErr("apex_domain", fmt.Sprintf("%v: --apex %q is not a valid domain", query.ErrInvalid, apex))
+			}
+		}
+	} else if _, err := query.ClassifyDomain(target); err != nil {
+		return nil, argErr(field, err.Error())
 	}
 
 	opts := engine.Options{
@@ -349,40 +272,24 @@ func (s *server) toolLookup(kind thc.Kind, raw json.RawMessage) toolResult {
 		// Nothing indexed is a real answer, not a failure: return the
 		// populated result so the caller sees the provenance and the zero.
 	case errors.Is(err, query.ErrInvalid), thc.IsInvalidTarget(err):
-		return errorResult("invalid_input", err.Error())
+		return nil, argErr(field, err.Error())
 	case errors.Is(err, thc.ErrRateLimited):
-		return errorResult("rate_limited", err.Error()+": the upstream budget is spent; wait for replenishment (about 0.5 requests/second) and retry")
+		return nil, mcptool.NewError(CodeRateLimited, err.Error()+": the upstream budget is spent; wait for replenishment (about 0.5 requests/second) and retry")
 	case err != nil:
-		return errorResult("network_error", err.Error())
+		return nil, mcptool.NewError(CodeNetworkError, err.Error())
 	}
 
 	engine.SortRecords(res.Records)
-	return jsonResult(res)
+	return res, nil
 }
 
-func (s *server) toolCacheStatus() toolResult {
-	return jsonResult(map[string]any{
+func (s *server) toolCacheStatus() any {
+	return map[string]any{
 		"cache_dir":     s.cfg.CacheDir,
 		"entries":       s.e.Cache.Count(),
 		"ttl_hours":     s.cfg.CacheTTL.Hours(),
 		"default_limit": s.cfg.DefaultLimit,
 		"all_ceiling":   s.cfg.MaxAll,
 		"source":        "ip.thc.org",
-	})
-}
-
-// errorResult renders a structured tool error: {code, message}. Codes:
-// invalid_input, network_error, rate_limited.
-func errorResult(code, message string) toolResult {
-	b, _ := json.Marshal(map[string]string{"code": code, "message": message})
-	return textResult(true, string(b))
-}
-
-// jsonResult marshals v into a non-error text result.
-func jsonResult(v any) toolResult {
-	b, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return errorResult("network_error", "encode result: "+err.Error())
 	}
-	return textResult(false, string(b))
 }

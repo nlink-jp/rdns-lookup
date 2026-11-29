@@ -34,10 +34,10 @@ func TestUsageMentionsEveryTool(t *testing.T) {
 }
 
 func TestUsageDocumentsErrorCodes(t *testing.T) {
-	// Every code errorResult can emit; see its doc comment.
-	for _, code := range []string{"invalid_input", "network_error", "rate_limited"} {
-		if !strings.Contains(usageMarkdown, code) {
-			t.Errorf("usage.md never documents the error code %q", code)
+	// Every code a tool answers has a row in the recovery table.
+	for _, code := range []string{"invalid_arguments", "missing_argument", "internal_error", CodeNetworkError, CodeRateLimited} {
+		if !strings.Contains(usageMarkdown, "| `"+code+"`") {
+			t.Errorf("usage.md's recovery table has no row for %q", code)
 		}
 	}
 }

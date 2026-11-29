@@ -152,7 +152,7 @@ REQ="$INIT"'
 {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"lookup_rdns","arguments":{"ip_address":"'$IP'","limit":20,"refresh":true,"workspace_root":"'$WS'"}}}'
 OUT=$(cd "$WS" && printf '%s\n' "$REQ" | "$BIN" mcp 2>/dev/null)
 FILES=$(find "$WS" -type f | wc -l | tr -d ' ')
-if echo "$OUT" | grep -q 'unknown field' && echo "$OUT" | grep -q 'workspace_root' && [ "$FILES" -eq 0 ]; then OK=1; else OK=0; fi
+if echo "$OUT" | grep -q 'unknown argument' && echo "$OUT" | grep -q 'workspace_root' && [ "$FILES" -eq 0 ]; then OK=1; else OK=0; fi
 report "$OK" "MCP refuses the retired workspace_root by name and writes no file" "files=$FILES; $OUT"
 REQ="$INIT"'
 {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"lookup_rdns","arguments":{"ip_address":"'$IP'","limit":20}}}'
@@ -165,8 +165,8 @@ report "$OK" "MCP returns the records inline and writes no file" "files=$FILES; 
 REQ="$INIT"'
 {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"lookup_rdns","arguments":{"ip_address":"142.251.43.0/25"}}}'
 OUT=$(printf '%s\n' "$REQ" | "$BIN" mcp 2>/dev/null)
-if echo "$OUT" | grep -q '"isError":true' && echo "$OUT" | grep -q 'invalid_input'; then OK=1; else OK=0; fi
-report "$OK" "MCP returns a structured invalid_input error for a /25 block" "$OUT"
+if echo "$OUT" | grep -q '"isError":true' && echo "$OUT" | grep -q 'invalid_arguments'; then OK=1; else OK=0; fi
+report "$OK" "MCP returns a structured invalid_arguments error for a /25 block" "$OUT"
 
 echo "[e2e] $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

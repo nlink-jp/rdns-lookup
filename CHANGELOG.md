@@ -6,6 +6,32 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **The MCP tools run on the organization's tool-conventions module,
+  nlink-jp/mcptool** (ADR-0002, organization ADR-031): arguments are decoded
+  before a tool runs and the server is run by mcptool's `serve.Run`. What a
+  client sees:
+  - **Argument errors have mcptool's two codes**: a target (`ip_address`,
+    `domain`, `target_domain`) left out (or `null`) is `missing_argument`; a
+    blank or invalid target, a filter combined with a block, a bad
+    `apex_domain`, an unknown argument or a wrong type is `invalid_arguments`
+    — in place of `invalid_input`. `details.argument` names the argument
+    (`tld` or `apex_domain` for a filter error); the messages are today's,
+    except that a missing target is worded `missing required argument "…"`
+    and an unknown or wrong-typed argument `unknown argument "…"` /
+    `argument "…" must be …`. `rate_limited` and `network_error` stay.
+  - Results are JSON on one line (no indentation), and `<`, `>` and `&` arrive
+    unescaped in result values (the index's domain names, `raw`) and in error
+    messages that echo the caller's text. The values are the same.
+  - With several problems in one call, the first one reported may change
+    (unknown → missing → type).
+
+### Fixed
+
+- A result that could not be encoded was coded `network_error`; it is
+  `internal_error`.
+
 ## [0.4.0] - 2026-11-28
 
 ### Added
