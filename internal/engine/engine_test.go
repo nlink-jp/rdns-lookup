@@ -710,6 +710,7 @@ func TestImpossibleFiltersAndANegativeLimitAreRefused(t *testing.T) {
 		{Options{TLDs: []string{"com", "123"}}, "tld", `invalid input: tld "123" is not a top-level domain (it is all-numeric)`},
 		{Options{TLDs: []string{"-x"}}, "tld", `invalid input: tld "-x" is not a top-level domain (label cannot start or end with a hyphen)`},
 		{Options{TLDs: []string{"co.<x"}}, "tld", `invalid input: tld "co.<x" is not a top-level domain (label contains '<')`},
+		{Options{TLDs: []string{"c<m.uk"}}, "tld", `invalid input: tld "c<m.uk" is not a top-level domain (label contains '<')`},
 		{Options{Limit: -1}, "limit", "invalid input: --limit must be 0 (the default) or more, not -1"},
 	} {
 		e, f := newEngine(t, nil)
@@ -751,6 +752,26 @@ func TestImpossibleFiltersAndANegativeLimitAreRefused(t *testing.T) {
 		}
 		if len(f.requests) == 0 || strings.Join(f.requests[0].TLDs, ",") != c.sent {
 			t.Errorf("tld %v: sent %+v, want %s", c.in, f.requests, c.sent)
+		}
+	}
+}
+
+// A TLD the encoder refuses is refused naming tld; the apex is sent in the
+// canonical form a domain target gets.
+func TestFiltersAreSentCanonicalAndCachedApart(t *testing.T) {
+	e, f := newEngine(t, nil)
+	_, err := e.LookupRDNS("1.1.1.1", Options{TLDs: []string{"xn--ф"}})
+	var ae *ArgError
+	if !errors.As(err, &ae) || ae.Arg != "tld" || !strings.HasPrefix(err.Error(), `invalid input: tld "xn--ф" is not a top-level domain (`) {
+		t.Errorf("a tld the encoder refuses: %v", err)
+	}
+	for in, sent := range map[string]string{"пример.рф": "xn--e1afmkfd.xn--p1ai", "Example.COM.": "example.com"} {
+		e, f = newEngine(t, nil)
+		if _, err := e.LookupRDNS("1.1.1.1", Options{ApexDomain: in}); err != nil && !errors.Is(err, ErrNoRecords) {
+			t.Fatalf("apex %q: %v", in, err)
+		}
+		if len(f.requests) != 1 || f.requests[0].ApexDomain != sent {
+			t.Errorf("apex %q: sent %+v, want %s", in, f.requests, sent)
 		}
 	}
 }

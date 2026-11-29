@@ -138,9 +138,14 @@ func (e *Engine) LookupRDNS(target string, opts Options) (*Result, error) {
 		return nil, &ArgError{"tld", err}
 	}
 	if apex != "" {
-		if _, derr := query.ClassifyDomain(apex); derr != nil {
+		d, derr := query.ClassifyDomain(apex)
+		if derr != nil {
 			return nil, &ArgError{"apex", fmt.Errorf("%w: --apex %q is not a valid domain", query.ErrInvalid, apex)}
 		}
+		// What is sent is the canonical form a domain target gets: the
+		// A-label, without a trailing dot. A U-label or a trailing dot
+		// could only come back as an empty answer.
+		apex = d.Value
 	}
 	return e.run(thc.KindRDNS, addr.Value, addr.Block, tlds, apex, opts)
 }

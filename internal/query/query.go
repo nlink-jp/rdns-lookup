@@ -201,8 +201,8 @@ func CanonicalTLDs(tlds []string) ([]string, error) {
 	return out, nil
 }
 
-// NormalizeTLDs canonicalizes a TLD filter list: lowercase, leading dots
-// stripped, empties dropped, duplicates removed.
+// NormalizeTLDs canonicalizes a TLD filter list: lowercase, one leading and
+// one trailing dot stripped, empties dropped, duplicates removed.
 func NormalizeTLDs(in []string) []string {
 	seen := map[string]bool{}
 	out := make([]string, 0, len(in))
