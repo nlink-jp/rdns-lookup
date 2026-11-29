@@ -44,6 +44,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and then sent as typed, so a Unicode apex (`пример.рф`) or one with a
   trailing dot could only come back as `count: 0`. It is now sent as a
   domain target is: the punycode form, lowercase, without the trailing dot.
+- **Two different filter sets no longer share a cache entry.** The TLD list
+  was joined with `-` and the key's parts with `_`, both of which a label may
+  hold, so `tld: ["com-org"]` and `tld: ["com", "org"]` (or a `_` moved
+  between `tld` and `apex_domain`) read each other's answer. The list is now
+  joined with `,`, and a key whose parts hold `_` is hashed from its parts.
+  Entries already cached under a key without `_` are still found.
 - **A negative `limit` is refused**, naming `limit` (CLI `--limit`: exit 2).
   It used to mean the default of 100 without a word. `0` still means the
   default.

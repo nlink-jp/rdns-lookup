@@ -30,10 +30,22 @@ type Store struct {
 // filesystem limits for long domains and filter lists.
 func Key(parts ...string) string {
 	joined := strings.ToLower(strings.Join(parts, "_"))
-	if safeName(joined) && len(joined) <= 120 {
+	// A part holding the separator makes the joined name ambiguous —
+	// ("a_b", "c") and ("a", "b_c") would share a file — so such a key is
+	// hashed from its parts as a list, which keeps each part's bounds.
+	split := false
+	for _, p := range parts {
+		split = split || strings.Contains(p, "_")
+	}
+	if !split && safeName(joined) && len(joined) <= 120 {
 		return joined + ".json"
 	}
-	sum := sha256.Sum256([]byte(joined))
+	lowered := make([]string, len(parts))
+	for i, p := range parts {
+		lowered[i] = strings.ToLower(p)
+	}
+	enc, _ := json.Marshal(lowered)
+	sum := sha256.Sum256(enc)
 	// Keep the first part readable for eyeballing, hash the rest.
 	prefix := ""
 	if len(parts) > 0 && safeName(strings.ToLower(parts[0])) && len(parts[0]) <= 16 {

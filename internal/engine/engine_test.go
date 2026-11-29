@@ -757,7 +757,8 @@ func TestImpossibleFiltersAndANegativeLimitAreRefused(t *testing.T) {
 }
 
 // A TLD the encoder refuses is refused naming tld; the apex is sent in the
-// canonical form a domain target gets.
+// canonical form a domain target gets; two filter sets never share a cache
+// entry.
 func TestFiltersAreSentCanonicalAndCachedApart(t *testing.T) {
 	e, f := newEngine(t, nil)
 	_, err := e.LookupRDNS("1.1.1.1", Options{TLDs: []string{"xn--ф"}})
@@ -773,5 +774,14 @@ func TestFiltersAreSentCanonicalAndCachedApart(t *testing.T) {
 		if len(f.requests) != 1 || f.requests[0].ApexDomain != sent {
 			t.Errorf("apex %q: sent %+v, want %s", in, f.requests, sent)
 		}
+	}
+	e, f = newEngine(t, nil)
+	for _, o := range []Options{{TLDs: []string{"com-org"}}, {TLDs: []string{"com", "org"}}} {
+		if _, err := e.LookupRDNS("1.1.1.1", o); err != nil && !errors.Is(err, ErrNoRecords) {
+			t.Fatal(err)
+		}
+	}
+	if len(f.requests) != 2 {
+		t.Errorf("tld [com-org] and [com org] made %d requests; the second was answered from the first's cache", len(f.requests))
 	}
 }

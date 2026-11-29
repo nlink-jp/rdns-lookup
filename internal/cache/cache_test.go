@@ -200,3 +200,20 @@ func TestPutCreatesDir(t *testing.T) {
 		t.Error("entry not readable after Put created the dir")
 	}
 }
+
+// Parts holding the separator cannot make two different keys share a file.
+func TestKeysWithTheSeparatorDoNotCollide(t *testing.T) {
+	for _, c := range [][2][]string{
+		{{"rdns", "1.1.1.1", "100", "a_b", "c.d"}, {"rdns", "1.1.1.1", "100", "a", "b_c.d"}},
+		{{"rdns", "x_y", "1"}, {"rdns", "x", "y_1"}},
+	} {
+		if a, b := Key(c[0]...), Key(c[1]...); a == b {
+			t.Errorf("%v and %v share the key %s", c[0], c[1], a)
+		}
+	}
+	// A key with no separator in its parts keeps its readable name, so the
+	// entries already on disk are still found.
+	if got := Key("rdns", "1.1.1.1", "100", "com", ""); got != "rdns_1.1.1.1_100_com_.json" {
+		t.Errorf("readable key changed: %s", got)
+	}
+}

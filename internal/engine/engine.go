@@ -190,7 +190,7 @@ func (e *Engine) run(kind thc.Kind, canonical string, block bool, tlds []string,
 		return nil, &ArgError{"limit", fmt.Errorf("%w: --limit must be 0 (the default) or more, not %d", query.ErrInvalid, opts.Limit)}
 	}
 	want := e.wantLimit(opts)
-	key := cache.Key(string(kind), canonical, strconv.Itoa(want), strings.Join(tlds, "-"), apex)
+	key := cache.Key(string(kind), canonical, strconv.Itoa(want), strings.Join(tlds, ","), apex)
 
 	if !opts.Refresh {
 		if raw, ok := e.Cache.Get(key, e.Now(), e.Cfg.CacheTTL); ok {
