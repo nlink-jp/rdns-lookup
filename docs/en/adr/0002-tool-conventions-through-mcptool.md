@@ -41,9 +41,9 @@ Follow mcptool's migration policy (`docs/en/migration.md`, up to v0.1.5). What a
 | A result that cannot be encoded | `network_error` | `internal_error` (mcptool) | — |
 
    - The messages are today's, the engine's checks' included. A call without its target is refused by mcptool, so its message changes from `provide '…'` to mcptool's `missing required argument "…"` (a blank target keeps today's).
-   - The handler runs the target, `tld` and `apex_domain` checks before the engine is called, in the engine's order and wording, so the refusal names the argument at fault.
+   - The engine runs the target, `tld`, `apex_domain` and `limit` checks and says which argument it refused with `engine.ArgError` (the message stays the check's own). The handler only turns that into the argument's name and copies no check, so the CLI and MCP go through one check and cannot come to differ in what they accept or how they word it.
    - The shell e2e's (`scripts/e2e.sh`) two checks of `unknown field` and `invalid_input` become `unknown argument` and `invalid_arguments` in the same commit (policy §3). The e2e queries ip.thc.org, so it is not run.
-3. **Serving (policy §2.3)**: `cmdMCP` builds the server with `mcp.New(e, version)` and runs it with `serve.Run`. `notifyContext`, `mcpStdin` and `mcpStdout` go; the signal test uses the `serve.NotifyContext` hook, and the streams go in through `serve.Options`. mcptool's default options (`Workers` 1, `QueueDepth` 256, a logger of Warn and above to stderr) are today's values (ADR-0001's decision 2). A cancelled `lookup` still runs to its end and its answer is dropped, as ADR-0001's decision 5 has it (the engine takes no context).
+3. **Serving (policy §2.3)**: `cmdMCP` builds the server with `mcp.New(e, cfg, version)` and runs it with `serve.Run`. `notifyContext`, `mcpStdin` and `mcpStdout` go; the signal test uses the `serve.NotifyContext` hook, and the streams go in through `serve.Options`. mcptool's default options (`Workers` 1, `QueueDepth` 256, a logger of Warn and above to stderr) are today's values (ADR-0001's decision 2). A cancelled `lookup` still runs to its end and its answer is dropped, as ADR-0001's decision 5 has it (the engine takes no context).
 4. **Tests (policy §5)**:
    - The tool tests run on `tooltest`. The tests written as hand-made request lines stay, over a helper (`drive`) that turns each line into a call of a `tooltest` client.
    - One `tooltest.ProbeMatrix` and one `tooltest.SchemaContract` (no tool returns a path).
@@ -55,7 +55,7 @@ Follow mcptool's migration policy (`docs/en/migration.md`, up to v0.1.5). What a
 ## What a client sees change (from mcptool's detailed design §5.1)
 
 - The value's JSON is one line (no more indentation). The values are the same.
-- `<`, `>` and `&` arrive unescaped in result values: the index's domain names, the echoed target and the `raw` answers carry them as they are, not as `\u003c`, `\u003e` or `\u0026`. The values are the same.
+- `<`, `>` and `&` arrive unescaped in result values: the index's domain names and the `raw` answers carry them as they are, not as `\u003c`, `\u003e` or `\u0026`. So do error messages: those that quote the caller's text (a bad `apex_domain` or target), the index's error body in a `network_error` message (up to 200 characters of third-party text, sometimes an HTML error page), and the request URL of the CSV route (`?hide_header=true&limit=…`, which always contains `&`). The echoed target is the validated canonical form and cannot hold `<`, `>` or `&`. The values are the same.
 - The argument errors' codes are as in the table above, with the name in `details.argument`; an unknown name or a wrong type is worded `unknown argument "…"` / `argument "…" must be …`.
 - With several problems in one call, the first one reported may change (unknown → missing → type).
 - A result that cannot be encoded (none of today's results can fail to) is mcptool's `internal_error`, not `network_error` with `encode result: …`.
@@ -67,6 +67,8 @@ These changes share one commit: each follows from swapping the shell for mcptool
 
 - A result that could not be encoded was coded `network_error` (one of policy §4's "wrong code for a failure to write the result").
 - A `tld` or `apex_domain` error on a block came back as the same `invalid_input` as a bad target, so the caller could not tell which argument was at fault (2 above).
+- A `tld` that cannot be a top-level domain (a character it cannot hold, all digits) was sent to the index and came back as `count: 0`, which cannot be told from a real "nothing indexed". It is now refused before anything is sent, naming `tld` (the `fix:` commit; the CLI exits 2).
+- A negative `limit` meant the default of 100 without a word. It is now refused, naming `limit` (the same commit).
 
 ## Consequences
 
@@ -78,7 +80,8 @@ These changes share one commit: each follows from swapping the shell for mcptool
 | Option | Why not |
 |---|---|
 | Keep the shell and call mcptool inside it | The copy stays, and ADR-031 §6's check (no `ToolServer` built outside mcptool) fails |
-| Let the engine return the filter errors and tell the argument by wording | Wording changes; running the engine's own checks first names the argument |
+| Let the engine return the filter errors and tell the argument by wording | Wording changes; an engine error that carries the argument's name says which without reading the wording |
+| Let the handler run the engine's checks before the engine | Two copies of one check; fixing one leaves the CLI and MCP apart (found by the independent pass) |
 
 ## References
 

@@ -23,7 +23,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     `argument "…" must be …`. `rate_limited` and `network_error` stay.
   - Results are JSON on one line (no indentation), and `<`, `>` and `&` arrive
     unescaped in result values (the index's domain names, `raw`) and in error
-    messages that echo the caller's text. The values are the same.
+    messages: those that quote the caller's text (a bad `apex_domain` or
+    target), and a `network_error`, which carries the index's error body and
+    the CSV route's request URL (always holding `&`). The values are the same.
   - With several problems in one call, the first one reported may change
     (unknown → missing → type).
 

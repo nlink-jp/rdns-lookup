@@ -41,9 +41,9 @@ mcptool の移行の方針（`docs/ja/migration.ja.md`、v0.1.5 まで）に従�
 | 結果を書き出せない | `network_error` | `internal_error`（mcptool） | — |
 
    - 文言は、いまの文をそのまま使う（エンジンの検査の文も、そのまま）。対象の無い呼び出しは mcptool が断るので、文言が `provide '…'` から mcptool の `missing required argument "…"` になる（空白だけの対象は、いまの文のまま）。
-   - 対象・`tld`・`apex_domain` の検査は、エンジンが呼ばれる前に、エンジンと同じ順・同じ文でハンドラが行う。どの引数の誤りかを名指すためである。
+   - 対象・`tld`・`apex_domain`・`limit` の検査はエンジンが行い、どの引数を断ったかを `engine.ArgError` で知らせる（文はエンジンの検査の文のまま）。ハンドラはそれを引数の名前に直すだけで、検査を写さない。CLI と MCP は同じ検査を通るので、受け入れるものも文言も分かれない。
    - シェルの e2e（`scripts/e2e.sh`）の、`unknown field`・`invalid_input` を照らす 2 か所を、同じコミットで `unknown argument`・`invalid_arguments` に直す（方針 §3）。e2e は ip.thc.org に問い合わせるので、走らせない。
-3. **起動（方針 §2.3）**: `cmdMCP` は `mcp.New(e, version)` でサーバを作り、`serve.Run` で動かす。`notifyContext`・`mcpStdin`・`mcpStdout` は消す。信号の試験は `serve.NotifyContext` の差し替え口で行い、入出力は `serve.Options` で渡す。mcptool の既定の選択肢（`Workers` 1、`QueueDepth` 256、Warn 以上を stderr に出すログ）は、いままでの値と同じである（ADR-0001 の決定 2）。取り消された `lookup` が最後まで走って答えを捨てるのは、ADR-0001 の決定 5 のまま（エンジンは ctx を取らない）。
+3. **起動（方針 §2.3）**: `cmdMCP` は `mcp.New(e, cfg, version)` でサーバを作り、`serve.Run` で動かす。`notifyContext`・`mcpStdin`・`mcpStdout` は消す。信号の試験は `serve.NotifyContext` の差し替え口で行い、入出力は `serve.Options` で渡す。mcptool の既定の選択肢（`Workers` 1、`QueueDepth` 256、Warn 以上を stderr に出すログ）は、いままでの値と同じである（ADR-0001 の決定 2）。取り消された `lookup` が最後まで走って答えを捨てるのは、ADR-0001 の決定 5 のまま（エンジンは ctx を取らない）。
 4. **試験（方針 §5）**:
    - ツールの試験は `tooltest` の上に置く。手書きの行で書いた試験は、行を `tooltest` のクライアントの呼び出しに変える土台（`drive`）の上で残す。
    - `tooltest.ProbeMatrix` を 1 本と `tooltest.SchemaContract` を 1 本置く（パスを返すツールは無い）。
@@ -55,7 +55,7 @@ mcptool の移行の方針（`docs/ja/migration.ja.md`、v0.1.5 まで）に従�
 ## 外から見える変化（mcptool の詳細設計 §5.1 から）
 
 - 値の JSON が 1 行になる（字下げをやめる）。値は同じ。
-- `<`・`>`・`&` が逃がされずに届く。結果の値のうち、索引のドメイン名、対象の写し、`raw` の応答の `<`・`>`・`&` が、`\u003c`・`\u003e`・`\u0026` ではなく、そのまま届く。値は同じ。
+- `<`・`>`・`&` が逃がされずに届く。結果の値のうち、索引のドメイン名と `raw` の応答の `<`・`>`・`&` が、`\u003c`・`\u003e`・`\u0026` ではなく、そのまま届く。誤りの文も同じで、呼び出し側の文字列を引用する文（誤った `apex_domain` や対象）と、`network_error` の文に入る索引の誤りの本文（最大 200 文字の第三者の文。HTML の誤りのページのこともある）と、CSV の経路の要求の URL（`?hide_header=true&limit=…` で、必ず `&` を含む）がそうである。対象の写しは検査を通った正規の形なので、`<`・`>`・`&` を含まない。値は同じ。
 - 引数の誤りのコードが、上の表のとおりになり、`details.argument` に名前が入る。未知の名前・型の誤りの文言は `unknown argument "…"`・`argument "…" must be …` になる。
 - 誤りが重なった呼び出しで、最初に返す誤りが変わりうる（未知 → 必須 → 型の順）。
 - 結果を書き出せないとき（いまの結果では起きない）は、`network_error` の `encode result: …` ではなく、mcptool の `internal_error` になる。
@@ -67,6 +67,8 @@ mcptool の移行の方針（`docs/ja/migration.ja.md`、v0.1.5 まで）に従�
 
 - 結果を書き出せないときのコードが `network_error` だった（方針 §4 の「結果の書き出しの失敗のコードが誤っている」の 1 本）。
 - ブロックに付けた `tld`・`apex_domain` の誤りが、対象の誤りと同じ `invalid_input` で返り、どの引数か分からなかった（上の 2）。
+- トップレベルドメインになりえない `tld`（使えない文字を含む、すべて数字）が索引に送られ、`count: 0` で返っていた。「何も索引されていない」という本当の答えと見分けられない。送る前に、`tld` を名指しして断るようにした（`fix:` のコミット。CLI は exit 2）。
+- 負の `limit` が、何も言わずに既定の 100 として扱われていた。`limit` を名指しして断るようにした（同じコミット）。
 
 ## Consequences
 
@@ -78,7 +80,8 @@ mcptool の移行の方針（`docs/ja/migration.ja.md`、v0.1.5 まで）に従�
 | 案 | 採らない理由 |
 |---|---|
 | いまの殻を残し、中で mcptool を呼ぶ | 写しが残る。ADR-031 §6 の検査（`ToolServer` を mcptool の外で作らない）も通らない |
-| フィルタの誤りをエンジンに返させ、文言で引数を見分ける | 文言は変わりうる。エンジンと同じ検査を先に行えば、どの引数かが分かる |
+| フィルタの誤りをエンジンに返させ、文言で引数を見分ける | 文言は変わりうる。エンジンが引数の名前を誤りに持たせれば、文言に頼らずに分かる |
+| エンジンと同じ検査を、ハンドラがエンジンより先に行う | 同じ検査の写しが 2 つになり、片方だけ直すと CLI と MCP が分かれる（独立検証で指摘） |
 
 ## References
 

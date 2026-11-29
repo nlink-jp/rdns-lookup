@@ -51,7 +51,7 @@ internal/mcp/                MCP tools on nlink-jp/mcptool (protocol: nlink-jp/m
 - **The JSON/CSV asymmetry is hidden in the engine.** The JSON face paginates but **silently caps `limit` at 100** (asking for 5000 returns 100, with no error); the CSV face returns up to 50,000 rows in one request and **cannot paginate**. `engine.fetch` picks the face from the requested count. Callers think only about record counts; the face that answered is reported as provenance. Leaking this choice into the CLI would make every caller re-derive it.
 - **50,000 is a hard ceiling and truncation is always explicit.** Walking past the CSV limit through JSON pagination would take hundreds of requests at 0.5 req/sec. So `--all` stops there, and every result carries `matching_records` next to the retrieved count plus a `TRUNCATED` marker and a note. Silently returning a capped set is the failure mode this design exists to prevent.
 - **Deduplication on by default.** Upstream emits the same `(domain, ip_address)` twice — once with an empty `tld`, once populated — for roughly 15% of rows on a `/24`. The richer variant survives so no field is lost, and the removed count is reported so the number is never mysterious.
-- **Filters are refused on block queries.** Upstream accepts `tld`/`apex_domain` with a block and then ignores them, returning the unfiltered set. Passing them through would mean a caller believes they filtered when they did not, so `engine.LookupRDNS` errors instead.
+- **Filters are refused on block queries.** Upstream accepts `tld`/`apex_domain` with a block and then ignores them, returning the unfiltered set. Passing them through would mean a caller believes they filtered when they did not, so `engine.LookupRDNS` errors instead. A `tld` that cannot be a top-level domain is refused too (`query.CheckTLDs`): sent, it comes back as `count: 0`, which reads as a real "nothing indexed". A negative `limit` is refused rather than read as the default.
 - **Courtesy to a free service is in the code, not just the docs.** Upstream returns `"Free Service!, Do not abuse"` on every response. Hence the 24-hour cache TTL, the 100-record default, the `--all` ceiling, no retries, and `engine.pace` waiting for replenishment when `x-ratelimit-remaining` drops below `MinRemaining`. Do not "optimize" these away.
 - **Single-source dependence is accepted, not abstracted.** No other provider publishes a comparable free dataset, so there is nothing to swap in; a provider abstraction would be dead weight. The dependence is stated in both READMEs and `usage.md` instead. Same trade-off as `urlscan-lookup` with urlscan.io.
 - **The engine is the only clock reader** (`Engine.Now`) and `Engine.Sleep` is injected, which is what makes caching and rate-limit pacing deterministic in tests.
@@ -66,11 +66,14 @@ internal/mcp/                MCP tools on nlink-jp/mcptool (protocol: nlink-jp/m
   handles `initialize` or decodes arguments itself: `New` registers
   `toolsList()` with `mcptool.Add` / `AddNoArgs`, and `cmdMCP` runs it with
   `serve.Run`. An argument error is `invalid_arguments` naming the argument —
-  `lookup` runs the engine's target and filter checks first, in its order and
-  wording, so a filter error names `tld` or `apex_domain`. Tests run on
+  the engine says which argument it refused (`engine.ArgError`: target, tld,
+  apex, limit) and `lookup` only maps that to the argument's name. Do not
+  copy an engine check into the handler: two copies let the CLI and MCP drift
+  apart. Tests run on
   `mcptool/tooltest` (`clienttest_test.go`: `open`, `call`, `toolErr`, `drive`
   for request lines, the probe matrix, the schema contract); compare codes
-  whole — `invalid_arguments` contains `invalid_argument`.
+  and messages whole — `invalid_arguments` contains `invalid_argument` — and
+  an engine's message against the engine's own error.
 
 - **The upstream CSV header is rotated by one column.** It declares `ipAddress,apexDomain,subdomain,tld,country,city,asn,organization` while a row actually arrives as `apexDomain,subdomain,tld,country,city,asn,organization,ipAddress` — the IP is **last**, not first. Trusting the header mislabels every single field. Every CSV request therefore pins `hide_header=true` and rows are mapped positionally through `thc.csvColumns`. `TestParseCSVCorrectsRotatedHeader` guards this with real captured bytes; **never** change that mapping without re-verifying against the JSON face for the same query.
 - **`matching_records: 0` means unknown, not none.** Upstream says so in a comment for very large blocks, and the CSV face reports no total at all. Code must read `Count` for what is held and treat 0 as "could not count".
